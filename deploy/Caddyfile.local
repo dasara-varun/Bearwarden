@@ -1,0 +1,25 @@
+# Local-only edge used to verify hybrid TLS during development.
+#
+#   openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+#     -keyout /tmp/bearwarden-local-key.pem \
+#     -out /tmp/bearwarden-local-cert.pem \
+#     -subj '/CN=localhost' \
+#     -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1'
+#   caddy run --config deploy/Caddyfile.local
+#   ./deploy/verify-tls.sh localhost --port 8443 --insecure
+#
+# Never use this certificate or configuration in production.
+
+{
+	admin off
+	auto_https off
+}
+
+localhost:8443 {
+	tls /tmp/bearwarden-local-cert.pem /tmp/bearwarden-local-key.pem
+	respond "bearwarden edge ok"
+	log {
+		output stdout
+		format console
+	}
+}

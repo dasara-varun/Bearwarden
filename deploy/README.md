@@ -44,8 +44,15 @@ The repository's prototype check used a self-signed certificate and a Caddy
 instance in front of a local service:
 
 ```bash
-caddy run --config Caddyfile
-./verify-tls.sh localhost --port 8443 --insecure
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+  -keyout /tmp/bearwarden-local-key.pem \
+  -out /tmp/bearwarden-local-cert.pem \
+  -subj '/CN=localhost' \
+  -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1'
+
+caddy run --config deploy/Caddyfile.local
+# in another terminal:
+./deploy/verify-tls.sh localhost --port 8443 --insecure
 ```
 
 ### Cloudflare and other CDNs

@@ -98,6 +98,14 @@ See [`docs/spec-v2.md`](docs/spec-v2.md) and [`docs/threat-model.md`](docs/threa
 
 `design/prototype/index.html` is a self-contained, dependency-free UI prototype built from `design/tokens.json`. Open it in a browser. It demonstrates the vault list, item detail, generator, lock screen, light/dark themes, and responsive layout. It uses fake data and is not connected to the crypto core yet.
 
+## Current limitations
+
+- The CLI is local-only. There is no sync server integration, web client, browser extension, or mobile app yet.
+- The hosted service, billing, and control plane are designed but not built.
+- Sharing, organization keys, attachments, import/export, and recovery kits are specified but not implemented.
+- Classic Bitwarden compatibility is a design requirement, not working code.
+- The cryptography has not been independently audited. Do not store real credentials.
+
 ## Contributing
 
 Read [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`SECURITY.md`](SECURITY.md). We use DCO, not a CLA. Cryptography changes need a spec update, test vectors, and review.
