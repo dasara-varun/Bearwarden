@@ -1,0 +1,60 @@
+name: PR policy
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-policy-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  dco:
+    name: DCO sign-off
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Every commit is signed off
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "$BASE_REF"
+          base=$(git merge-base FETCH_HEAD HEAD)
+          missing=0
+          while read -r commit; do
+            subject=$(git log -1 --format=%s "$commit")
+            case "$subject" in
+              "Merge "* | "Revert "* | "fixup! "* | "squash! "*) continue ;;
+            esac
+            if ! git log -1 --format=%B "$commit" | grep -qE '^Signed-off-by: .+ <[^<>]+@[^<>]+>$'; then
+              echo "::error::commit $commit is missing a Signed-off-by trailer"
+              missing=1
+            fi
+          done < <(git rev-list "$base..HEAD")
+          exit "$missing"
+
+  conventional:
+    name: Conventional title
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      PR_TITLE: ${{ github.event.pull_request.title }}
+    steps:
+      - name: Pull request title follows Conventional Commits
+        run: |
+          set -euo pipefail
+          case "$PR_TITLE" in
+            "Merge "* | "Revert "*) echo "merge/revert title allowed"; exit 0 ;;
+          esac
+          if ! printf '%s' "$PR_TITLE" | grep -qE '^(feat|fix|docs|test|refactor|perf|build|ci|chore|security)(\([a-z0-9._/-]+\))?!?: .{1,72}$'; then
+            echo "::error::PR title must look like 'feat(core): add WASM bindings'"
+            exit 1
+          fi

@@ -1,0 +1,10 @@
+# <type>(<scope>): <subject>
+#
+# Why is this change needed? What behavior changes?
+#
+# Types: feat fix docs test refactor perf build ci chore security
+# Scopes: core cli web server deploy docs ci
+# Subject: imperative, lower case, no trailing period, 72 characters max.
+#
+# Breaking change: add a "BREAKING CHANGE:" footer.
+# DCO sign-off is added automatically (see format.signOff).

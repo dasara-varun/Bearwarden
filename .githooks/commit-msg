@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (c) Bearwarden Contributors
+#
+# Enforces Conventional Commits and the Developer Certificate of Origin.
+set -euo pipefail
+
+msg_file=${1:?commit message file}
+
+subject=$(sed -e '/^#/d' -e '/^[[:space:]]*$/d' "$msg_file" | sed -n '1p')
+
+case "$subject" in
+"Merge "* | "Revert "* | "fixup! "* | "squash! "*) exit 0 ;;
+esac
+
+types='feat|fix|docs|test|refactor|perf|build|ci|chore|security'
+pattern="^(${types})(\([a-z0-9._/-]+\))?!?: .{1,72}$"
+
+if ! printf '%s' "$subject" | grep -qE "$pattern"; then
+	cat >&2 <<EOF
+commit-msg: invalid subject
+
+  $subject
+
+Expected Conventional Commits:
+
+  <type>(<scope>): <subject>
+
+Types: feat fix docs test refactor perf build ci chore security
+Example: core: bind hybrid KEM info to ciphertext
+EOF
+	exit 1
+fi
+
+if ! sed -e '/^#/d' "$msg_file" | grep -qE '^Signed-off-by: .+ <[^<>]+@[^<>]+>$'; then
+	cat >&2 <<'EOF'
+commit-msg: missing DCO sign-off
+
+Commit with `git commit -s`, or use:
+  scripts/savepoint.sh "type(scope): subject"
+EOF
+	exit 1
+fi

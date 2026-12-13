@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (c) Bearwarden Contributors
+#
+# Fast checks that run before every commit. Full checks run before a push and
+# in CI; see .githooks/pre-push and scripts/dev-check.sh.
+set -euo pipefail
+
+cd "$(git rev-parse --show-toplevel)"
+export PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
+
+fail() {
+	printf '\npre-commit: %s\n' "$*" >&2
+	exit 1
+}
+
+mapfile -d '' staged < <(git diff --cached --name-only --diff-filter=ACM -z)
+
+for file in "${staged[@]}"; do
+	case "$file" in
+	.env.example) ;;
+	.env | .env.*) fail "$file must not be committed; use .env.example" ;;
+	target/* | data/*) fail "$file is build output or local data and must not be committed" ;;
+	esac
+
+	if [ -f "$file" ]; then
+		size=$(wc -c <"$file" | tr -d ' ')
+		if [ "$size" -gt 2097152 ]; then
+			fail "$file is ${size} bytes; the limit is 2 MiB (use Git LFS or reduce it)"
+		fi
+	fi
+done
+
+conflicts=$(git diff --cached -U0 | grep -E '^\+(<<<<<<<|=======|>>>>>>>)' || true)
+if [ -n "$conflicts" ]; then
+	printf '%s\n' "$conflicts" >&2
+	fail "merge conflict markers are staged"
+fi
+
+scan=$(mktemp)
+trap 'rm -f "$scan"' EXIT
+if git grep --cached -nE \
+	-e '-----BEGIN (RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----' \
+	-e 'AKIA[0-9A-Z]{16}' \
+	-e 'gh[pousr]_[A-Za-z0-9]{36,}' \
+	-- . ':!.githooks' >"$scan" 2>/dev/null; then
+	cat "$scan" >&2
+	fail "possible secret material is staged; remove it or use an obvious dummy fixture"
+fi
+
+for file in "${staged[@]}"; do
+	if [[ "$file" == *.rs ]]; then
+		cargo fmt --all -- --check || fail "cargo fmt failed; run 'cargo fmt --all'"
+		break
+	fi
+done
+
+exit 0
