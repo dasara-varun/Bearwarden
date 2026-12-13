@@ -247,11 +247,34 @@ branches automatically.
 
 ### Remote setup (when available)
 
+Until the GitHub repository exists, `main` is mirrored to a local bare
+repository named `backup`. It is an off-repo copy, not a substitute for GitHub.
+
+```bash
+# current temporary mirror (already configured)
+git remote -v                       # backup -> ~/.local/share/bearwarden/git-backup.git
+git push backup main --tags
+```
+
+When the GitHub repository is ready:
+
 ```bash
 git remote add origin git@github.com:<owner>/bearwarden.git
 git push -u origin main
 git push origin --tags
+git remote remove backup            # optional, once GitHub is the source of truth
 ```
+
+If the placeholder identity was used for the early commits and you want your
+real name on them, amend before the first push:
+
+```bash
+git rebase -i --root                # mark the commits you want to rewrite
+git commit --amend --reset-author --no-edit
+```
+
+Only rewrite history that has never been pushed to GitHub. After the first real
+push, fix forward.
 
 Then open pull requests from feature branches, even when working alone. The PR
 is the review record, the CI gate, and the changelog input at once.
