@@ -174,6 +174,7 @@ Hooks live in `.githooks/` and are versioned with the code.
 | `pre-commit` | every commit | staged file size, generated/data paths, conflict markers, obvious secrets, `cargo fmt` |
 | `commit-msg` | every commit | Conventional Commits subject and DCO sign-off |
 | `pre-push` | every push | full `scripts/dev-check.sh` |
+| `pre-rebase` | every rebase | refuses to rewrite `main` |
 
 Bypass only in a real emergency:
 

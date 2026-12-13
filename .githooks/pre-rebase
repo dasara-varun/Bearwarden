@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (c) Bearwarden Contributors
+#
+# main is shared history. Fix forward or revert; never rebase it.
+set -euo pipefail
+
+current=$(git symbolic-ref --short HEAD 2>/dev/null || true)
+if [ "$current" = "main" ]; then
+	printf 'pre-rebase: refusing to rebase main; use git revert or a fix commit\n' >&2
+	exit 1
+fi

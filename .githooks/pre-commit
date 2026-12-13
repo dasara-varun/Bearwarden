@@ -14,7 +14,10 @@ fail() {
 	exit 1
 }
 
-mapfile -d '' staged < <(git diff --cached --name-only --diff-filter=ACM -z)
+staged=()
+while IFS= read -r file; do
+	[ -n "$file" ] && staged+=("$file")
+done < <(git diff --cached --name-only --diff-filter=ACM)
 
 for file in "${staged[@]}"; do
 	case "$file" in
