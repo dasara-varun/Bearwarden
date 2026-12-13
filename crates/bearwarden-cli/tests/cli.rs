@@ -1,0 +1,272 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) Bearwarden Contributors
+
+//! End-to-end tests for the local CLI.
+//!
+//! These exercise the real binary through stdin/stdout so they cover argument
+//! parsing, password prompting, the on-disk store format, and file permissions.
+
+use std::io::Write;
+use std::path::Path;
+use std::process::{Command, Output, Stdio};
+
+const BIN: &str = env!("CARGO_BIN_EXE_bearwarden");
+const MASTER: &str = "correct horse battery staple 42";
+
+fn run(home: &Path, args: &[&str], input: &str) -> Output {
+    let mut child = Command::new(BIN)
+        .arg("--home")
+        .arg(home)
+        .arg("--password-stdin")
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn bearwarden");
+    {
+        let mut stdin = child.stdin.take().expect("stdin");
+        // A child that exits early closes the pipe; let wait() surface its stderr
+        // instead of failing here with a bare EPIPE.
+        let _ = stdin.write_all(input.as_bytes());
+    }
+    child.wait_with_output().expect("wait for bearwarden")
+}
+
+fn stdout(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+fn stderr(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+fn init(home: &Path) {
+    let output = run(home, &["init"], &format!("{MASTER}\n"));
+    assert!(output.status.success(), "init failed: {}", stderr(&output));
+}
+
+fn add(home: &Path, name: &str, username: &str, url: &str) -> Output {
+    let input = format!("{MASTER}\n{username}\n{url}\nnotes for {name}\n\n");
+    run(home, &["add", "--generate", name], &input)
+}
+
+/// Create an item and return the generated password so tests can retrieve it.
+fn add_generated(home: &Path, name: &str, username: &str, url: &str) -> String {
+    let output = add(home, name, username, url);
+    assert!(output.status.success(), "add failed: {}", stderr(&output));
+    let password = run(
+        home,
+        &["get", name, "--field", "password"],
+        &format!("{MASTER}\n"),
+    );
+    assert!(
+        password.status.success(),
+        "get failed: {}",
+        stderr(&password)
+    );
+    stdout(&password).trim().to_owned()
+}
+
+#[test]
+fn init_creates_a_private_vault() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let home = dir.path().join("home");
+    init(&home);
+
+    assert!(home.join("vault.json").is_file());
+
+    let status = run(&home, &["status"], &format!("{MASTER}\n"));
+    assert!(
+        status.status.success(),
+        "status failed: {}",
+        stderr(&status)
+    );
+    let out = stdout(&status);
+    assert!(out.contains("Status:   unlocked"), "{out}");
+    assert!(out.contains("Items:    0"), "{out}");
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let file = std::fs::metadata(home.join("vault.json")).expect("metadata");
+        assert_eq!(file.permissions().mode() & 0o777, 0o600);
+        let dir_meta = std::fs::metadata(&home).expect("dir metadata");
+        assert_eq!(dir_meta.permissions().mode() & 0o777, 0o700);
+    }
+}
+
+#[test]
+fn add_list_and_get_round_trip() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let home = dir.path().join("home");
+    init(&home);
+
+    let password = add_generated(&home, "GitHub", "alice@example.com", "github.com");
+    assert_eq!(password.chars().count(), 20);
+    assert!(password.chars().any(|c| c.is_ascii_uppercase()));
+    assert!(password.chars().any(|c| c.is_ascii_lowercase()));
+    assert!(password.chars().any(|c| c.is_ascii_digit()));
+
+    let list = run(&home, &["list"], &format!("{MASTER}\n"));
+    assert!(list.status.success(), "list failed: {}", stderr(&list));
+    assert!(stdout(&list).contains("GitHub"));
+    assert!(stdout(&list).contains("alice@example.com"));
+
+    let username = run(
+        &home,
+        &["get", "github", "--field", "username"],
+        &format!("{MASTER}\n"),
+    );
+    assert!(
+        username.status.success(),
+        "get failed: {}",
+        stderr(&username)
+    );
+    assert_eq!(stdout(&username).trim(), "alice@example.com");
+
+    let url = run(
+        &home,
+        &["get", "GitHub", "--field", "url"],
+        &format!("{MASTER}\n"),
+    );
+    assert_eq!(stdout(&url).trim(), "github.com");
+
+    let bad_field = run(
+        &home,
+        &["get", "GitHub", "--field", "nope"],
+        &format!("{MASTER}\n"),
+    );
+    assert!(!bad_field.status.success());
+    assert!(stderr(&bad_field).contains("unknown field"));
+}
+
+#[test]
+fn vault_file_contains_no_plaintext_secrets() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let home = dir.path().join("home");
+    init(&home);
+    add_generated(&home, "Bank", "alice@example.com", "bank.example");
+
+    let raw = std::fs::read_to_string(home.join("vault.json")).expect("vault file");
+    assert!(!raw.contains("alice@example.com"));
+    assert!(!raw.contains("Bank"));
+    assert!(!raw.contains(MASTER));
+    assert!(raw.contains("wrapped_account_key"));
+}
+
+#[test]
+fn wrong_master_password_fails_closed() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let home = dir.path().join("home");
+    init(&home);
+    add_generated(&home, "GitHub", "alice@example.com", "github.com");
+
+    let status = run(&home, &["status"], "this is the wrong password\n");
+    assert!(!status.status.success());
+    assert!(stderr(&status).starts_with("error:"));
+    assert!(!stdout(&status).contains("unlocked"));
+
+    let get = run(&home, &["get", "GitHub"], "this is the wrong password\n");
+    assert!(!get.status.success());
+    assert!(stderr(&get).starts_with("error:"));
+}
+
+#[test]
+fn remove_deletes_the_item() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let home = dir.path().join("home");
+    init(&home);
+    add_generated(&home, "GitHub", "alice@example.com", "github.com");
+    add_generated(&home, "Bank", "alice", "bank.example");
+
+    let removed = run(
+        &home,
+        &["remove", "--yes", "GitHub"],
+        &format!("{MASTER}\n"),
+    );
+    assert!(
+        removed.status.success(),
+        "remove failed: {}",
+        stderr(&removed)
+    );
+
+    let list = run(&home, &["list"], &format!("{MASTER}\n"));
+    let out = stdout(&list);
+    assert!(!out.contains("GitHub"));
+    assert!(out.contains("Bank"));
+
+    let missing = run(&home, &["get", "GitHub"], &format!("{MASTER}\n"));
+    assert!(!missing.status.success());
+    assert!(stderr(&missing).contains("no item named"));
+}
+
+#[test]
+fn duplicate_names_are_refused_on_lookup() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let home = dir.path().join("home");
+    init(&home);
+    add_generated(&home, "GitHub", "one@example.com", "github.com");
+    let second = add(&home, "GitHub", "two@example.com", "github.com");
+    assert!(second.status.success(), "add failed: {}", stderr(&second));
+
+    let get = run(&home, &["get", "GitHub"], &format!("{MASTER}\n"));
+    assert!(!get.status.success());
+    assert!(stderr(&get).contains("multiple items"));
+}
+
+#[test]
+fn generate_works_without_a_vault() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let home = dir.path().join("empty");
+
+    let password = run(&home, &["generate", "--length", "32"], "");
+    assert!(
+        password.status.success(),
+        "generate failed: {}",
+        stderr(&password)
+    );
+    assert_eq!(stdout(&password).trim().chars().count(), 32);
+
+    let phrase = run(&home, &["generate", "--passphrase"], "");
+    assert!(phrase.status.success());
+    assert_eq!(stdout(&phrase).trim().split('-').count(), 10);
+}
+
+#[test]
+fn init_refuses_a_short_master_password() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let home = dir.path().join("home");
+
+    let output = run(&home, &["init"], "short\n");
+    assert!(!output.status.success());
+    assert!(stderr(&output).contains("at least 12 characters"));
+    assert!(!home.join("vault.json").exists());
+}
+
+#[test]
+fn saving_is_atomic_and_leaves_no_temp_file() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let home = dir.path().join("home");
+    init(&home);
+    add_generated(&home, "GitHub", "alice@example.com", "github.com");
+
+    assert!(!home.join(".vault.json.tmp").exists());
+    let status = run(&home, &["status"], &format!("{MASTER}\n"));
+    assert!(
+        status.status.success(),
+        "status failed: {}",
+        stderr(&status)
+    );
+}
+
+#[test]
+fn init_refuses_to_overwrite_an_existing_vault() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let home = dir.path().join("home");
+    init(&home);
+
+    let again = run(&home, &["init"], &format!("{MASTER}\n"));
+    assert!(!again.status.success());
+    assert!(stderr(&again).contains("already exists"));
+}

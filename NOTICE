@@ -1,0 +1,13 @@
+Bearwarden
+Copyright (c) Bearwarden Contributors
+
+This project is licensed under the GNU Affero General Public License v3.0
+(AGPL-3.0-only). See LICENSE.
+
+Bearwarden builds on the work of the Vaultwarden project
+(https://github.com/dani-garcia/vaultwarden), which is also licensed under
+AGPL-3.0. Our server fork keeps the upstream license, attribution, and source
+availability obligations intact.
+
+Bitwarden is a trademark of Bitwarden Inc. Bearwarden is not affiliated with or
+endorsed by Bitwarden Inc. or the Vaultwarden project.

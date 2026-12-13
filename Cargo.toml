@@ -1,0 +1,38 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/bearwarden-core",
+    "crates/bearwarden-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98.1"
+license = "AGPL-3.0-only"
+repository = "https://github.com/bearwarden/bearwarden"
+
+[workspace.dependencies]
+bearwarden-core = { path = "crates/bearwarden-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+zeroize = { version = "1", features = ["derive"] }
+base64 = "0.23"
+sha2 = "0.11"
+hkdf = "0.13"
+argon2 = "0.6"
+aes-gcm = "0.11"
+x25519-dalek = { version = "3", features = ["static_secrets", "zeroize"] }
+ed25519-dalek = { version = "3", features = ["rand_core", "zeroize"] }
+ml-kem = { version = "0.3", features = ["getrandom", "zeroize"] }
+ml-dsa = { version = "0.1", features = ["zeroize"] }
+getrandom = "0.3"
+clap = { version = "4", features = ["derive", "env"] }
+rpassword = "7"
+anyhow = "1"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = "debuginfo"

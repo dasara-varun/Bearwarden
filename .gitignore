@@ -1,0 +1,14 @@
+/target
+**/target
+.env
+.env.*
+!.env.example
+data/
+*.log
+.DS_Store
+.idea/
+.vscode/
+node_modules/
+dist/
+coverage/
+/tmp
