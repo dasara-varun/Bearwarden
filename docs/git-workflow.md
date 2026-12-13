@@ -103,7 +103,7 @@ Use kebab-case after the prefix: `feat/wasm-bindings`, `fix/cli-crash`.
 
 ```bash
 git switch main
-git pull --rebase          # no-op until a remote exists
+# once a remote exists: git pull --rebase
 git switch -c feat/wasm-bindings
 
 # work, then checkpoint often
