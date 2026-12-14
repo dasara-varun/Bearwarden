@@ -23,7 +23,8 @@ function check(name, fn) {
 check("creates a v1 vault document", () => {
 	const store = wasm.createVault(PASSWORD, true);
 	const meta = JSON.parse(wasm.vaultMeta(store));
-	assert.equal(meta.format, 1);
+	assert.equal(meta.format, 2);
+	assert.equal(meta.storeVersion, 1);
 	assert.equal(meta.items, 0);
 	assert.ok(store.includes('"wrapped_account_key"'));
 	assert.ok(!store.includes(PASSWORD));

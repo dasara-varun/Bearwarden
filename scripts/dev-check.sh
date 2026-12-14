@@ -22,4 +22,18 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 printf '==> cargo test\n'
 cargo test --workspace --locked
 
+if command -v node >/dev/null 2>&1 && command -v wasm-bindgen >/dev/null 2>&1; then
+	printf '==> wasm build and smoke test\n'
+	./scripts/build-wasm.sh >/dev/null
+	node ./scripts/test-wasm.cjs >/dev/null
+	if [ -d web/node_modules ] && command -v npm >/dev/null 2>&1; then
+		printf '==> web typecheck and build\n'
+		(cd web && npm run build >/dev/null)
+	else
+		printf '    web build skipped (run npm install in web/ first)\n'
+	fi
+else
+	printf '==> wasm/web checks skipped (node or wasm-bindgen missing)\n'
+fi
+
 printf '\nAll checks passed.\n'

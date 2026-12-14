@@ -52,7 +52,8 @@ pub fn unlock_vault(store_json: &str, password: &str) -> Result<Session, JsError
 pub fn vault_meta(store_json: &str) -> Result<String, JsError> {
     let store = Store::from_json_str(store_json).map_err(js_err)?;
     Ok(json!({
-        "format": store.v,
+        "format": store.account.v,
+        "storeVersion": store.v,
         "items": store.items.len(),
         "ownerId": store.owner_id,
         "kdf": store.account.kdf.algorithm,
@@ -158,6 +159,33 @@ impl Session {
     }
 
     /// The complete decrypted login for the detail pane.
+    /// Replace every field of an existing login, re-encrypting in place.
+    // A flat argument list is the friendliest shape for JavaScript callers.
+    #[allow(clippy::too_many_arguments)]
+    #[wasm_bindgen(js_name = updateLogin)]
+    pub fn update_login(
+        &mut self,
+        id: &str,
+        name: &str,
+        username: &str,
+        password: &str,
+        url: &str,
+        notes: &str,
+        totp: &str,
+    ) -> Result<(), JsError> {
+        let login = Login {
+            name: name.to_owned(),
+            username: username.to_owned(),
+            password: password.to_owned(),
+            url: url.to_owned(),
+            notes: notes.to_owned(),
+            totp: totp.to_owned(),
+        };
+        self.store
+            .update_login(&self.account, id, login)
+            .map_err(js_err)
+    }
+
     #[wasm_bindgen(js_name = getLogin)]
     pub fn get_login(&self, id: &str) -> Result<String, JsError> {
         let login = self.store.login(&self.account, id).map_err(js_err)?;

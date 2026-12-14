@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="UTF-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<meta name="color-scheme" content="light dark" />
+		<meta
+			name="description"
+			content="Bearwarden is a zero-knowledge password manager with hybrid post-quantum cryptography. Your vault is encrypted in your browser."
+		/>
+		<meta name="theme-color" content="#1d67d7" />
+		<title>Bearwarden</title>
+		<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%231d67d7'/%3E%3Cpath d='M32 12l14 5v12c0 10-6 17-14 21-8-4-14-11-14-21V17z' fill='%23fff'/%3E%3Ccircle cx='32' cy='30' r='4' fill='%231d67d7'/%3E%3Cpath d='M30 32h4l2 10h-8z' fill='%231d67d7'/%3E%3C/svg%3E" />
+		<script>
+			// Apply the stored theme before first paint to avoid a flash.
+			try {
+				var stored = localStorage.getItem("bearwarden.theme");
+				var prefersDark = matchMedia("(prefers-color-scheme: dark)").matches;
+				var theme = stored === "light" || stored === "dark" ? stored : prefersDark ? "dark" : "light";
+				document.documentElement.dataset.theme = theme;
+			} catch (_) {}
+		</script>
+	</head>
+	<body>
+		<div id="root"></div>
+		<script type="module" src="/src/main.tsx"></script>
+	</body>
+</html>

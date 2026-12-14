@@ -1,0 +1,23 @@
+{
+  "encrypted": false,
+  "folders": [],
+  "items": [
+    {
+      "type": 1,
+      "name": "GitHub",
+      "notes": "duplicate",
+      "login": { "username": "alice@example.com", "password": "dup", "uris": [{ "uri": "https://github.com" }] }
+    },
+    {
+      "type": 1,
+      "name": "Proton Mail",
+      "notes": "imported from Bitwarden",
+      "login": { "username": "alice@proton.me", "password": "s3cret-imported-pass", "uris": [{ "uri": "https://mail.proton.me" }], "totp": "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ" }
+    },
+    {
+      "type": 2,
+      "name": "A secure note",
+      "notes": "notes are skipped"
+    }
+  ]
+}
