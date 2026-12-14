@@ -1,0 +1,189 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) Bearwarden Contributors
+
+// End-to-end checks for the Wasm boundary. These run the real Rust core in
+// Node, so they cover serialization, KDF, item envelopes, import/export, and
+// tamper handling exactly as the browser will.
+
+"use strict";
+
+const assert = require("node:assert/strict");
+const path = require("node:path");
+
+const wasm = require(path.join(__dirname, "..", "target", "wasm-node", "bearwarden_wasm.js"));
+
+const PASSWORD = "correct horse battery staple";
+let checks = 0;
+function check(name, fn) {
+	fn();
+	checks += 1;
+	console.log(`ok ${checks} - ${name}`);
+}
+
+check("creates a v1 vault document", () => {
+	const store = wasm.createVault(PASSWORD, true);
+	const meta = JSON.parse(wasm.vaultMeta(store));
+	assert.equal(meta.format, 1);
+	assert.equal(meta.items, 0);
+	assert.ok(store.includes('"wrapped_account_key"'));
+	assert.ok(!store.includes(PASSWORD));
+});
+
+check("rejects a short master password", () => {
+	assert.throws(() => wasm.createVault("short", true), /at least 12/);
+});
+
+check("rejects a wrong password", () => {
+	const store = wasm.createVault(PASSWORD, true);
+	assert.throws(() => wasm.unlockVault(store, "wrong password 123"), /decrypt|authentication|password/i);
+});
+
+check("adds, lists, reads, renames, and removes a login", () => {
+	const session = wasm.unlockVault(wasm.createVault(PASSWORD, true), PASSWORD);
+	const id = session.addLogin(
+		"GitHub",
+		"octocat",
+		"s3cret-value",
+		"https://github.com",
+		"work account",
+		"JBSWY3DPEHPK3PXP",
+	);
+	const persisted = session.storeJson();
+	assert.ok(!persisted.includes("s3cret-value"));
+	assert.ok(!persisted.includes("octocat"));
+
+	const reopened = wasm.unlockVault(persisted, PASSWORD);
+	const rows = JSON.parse(reopened.list());
+	assert.equal(rows.length, 1);
+	assert.equal(rows[0].id, id);
+	assert.equal(rows[0].name, "GitHub");
+	assert.equal(rows[0].hasTotp, true);
+	assert.equal(rows[0].hasPassword, true);
+	assert.equal(reopened.getField(id, "username"), "octocat");
+	assert.equal(reopened.getField(id, "password"), "s3cret-value");
+	assert.equal(JSON.parse(reopened.getLogin(id)).notes, "work account");
+
+	reopened.renameLogin(id, "GitHub Work");
+	assert.equal(JSON.parse(reopened.list())[0].name, "GitHub Work");
+	assert.equal(JSON.parse(reopened.getLogin(id)).name, "GitHub Work");
+
+	const afterRename = wasm.unlockVault(reopened.storeJson(), PASSWORD);
+	assert.equal(JSON.parse(afterRename.getLogin(id)).name, "GitHub Work");
+
+	reopened.remove(id);
+	assert.equal(JSON.parse(reopened.list()).length, 0);
+	assert.equal(JSON.parse(reopened.health()).total, 0);
+});
+
+check("binds ciphertext to the item context", () => {
+	const session = wasm.unlockVault(wasm.createVault(PASSWORD, true), PASSWORD);
+	const id = session.addLogin("Bank", "alice", "pw", "", "", "");
+	const document = JSON.parse(session.storeJson());
+	document.items[0].id = "moved-item";
+	const moved = JSON.stringify(document);
+	const reopened = wasm.unlockVault(moved, PASSWORD);
+	assert.equal(JSON.parse(reopened.list()).length, 0);
+	assert.equal(JSON.parse(reopened.health()).unreadable, 1);
+	assert.throws(() => reopened.getLogin("moved-item"));
+	assert.equal(id, session.list() && JSON.parse(session.list())[0].id);
+});
+
+check("detects tampered item ciphertext", () => {
+	const session = wasm.unlockVault(wasm.createVault(PASSWORD, true), PASSWORD);
+	session.addLogin("Bank", "alice", "pw", "", "", "");
+	const document = JSON.parse(session.storeJson());
+	const ciphertext = document.items[0].envelope.payload.ciphertext;
+	document.items[0].envelope.payload.ciphertext = "AAAA" + ciphertext.slice(4);
+	const reopened = wasm.unlockVault(JSON.stringify(document), PASSWORD);
+	assert.equal(JSON.parse(reopened.list()).length, 0);
+	assert.equal(JSON.parse(reopened.health()).unreadable, 1);
+});
+
+check("imports Bitwarden JSON and skips secure notes", () => {
+	const session = wasm.unlockVault(wasm.createVault(PASSWORD, true), PASSWORD);
+	const payload = JSON.stringify({
+		encrypted: false,
+		items: [
+			{
+				type: 1,
+				name: "Mail",
+				login: { username: "alice", password: "p", uris: [{ uri: "https://mail.example" }] },
+			},
+			{ type: 2, name: "Note" },
+		],
+	});
+	const report = JSON.parse(session.import("bitwarden", payload, false));
+	assert.deepEqual(report, { added: 1, skipped: 1 });
+	const rows = JSON.parse(session.list());
+	assert.equal(rows[0].name, "Mail");
+	assert.equal(rows[0].url, "https://mail.example");
+});
+
+check("skip_existing is idempotent", () => {
+	const session = wasm.unlockVault(wasm.createVault(PASSWORD, true), PASSWORD);
+	const csv = "name,username,password\nBank,alice,pw\n";
+	assert.equal(JSON.parse(session.import("csv", csv, true)).added, 1);
+	assert.deepEqual(JSON.parse(session.import("csv", csv, true)), { added: 0, skipped: 1 });
+	assert.equal(JSON.parse(session.list()).length, 1);
+});
+
+check("exports Bitwarden JSON that imports back", () => {
+	const session = wasm.unlockVault(wasm.createVault(PASSWORD, true), PASSWORD);
+	session.addLogin("Mail", "alice", "pw", "https://mail.example", "note", "");
+	const exported = session.export("bitwarden");
+	assert.ok(exported.includes('"encrypted": false'));
+	const target = wasm.unlockVault(wasm.createVault(PASSWORD, true), PASSWORD);
+	const report = JSON.parse(target.import("bitwarden", exported, false));
+	assert.equal(report.added, 1);
+	assert.equal(JSON.parse(target.list())[0].name, "Mail");
+});
+
+check("rejects an encrypted Bitwarden export", () => {
+	const session = wasm.unlockVault(wasm.createVault(PASSWORD, true), PASSWORD);
+	assert.throws(() => session.import("bitwarden", '{"encrypted":true,"items":[]}', false), /decrypt/i);
+});
+
+check("generates passwords and passphrases", () => {
+	const password = wasm.generatePassword(24);
+	assert.equal(password.length, 24);
+	assert.match(password, /[A-Z]/);
+	assert.match(password, /[a-z]/);
+	assert.match(password, /[0-9]/);
+	assert.match(password, /[^A-Za-z0-9]/);
+	assert.notEqual(wasm.generatePassword(24), password);
+
+	const phrase = wasm.generatePassphrase(10);
+	assert.equal(phrase.split("-").length, 10);
+	assert.equal(wasm.generatePassphrase(1).split("-").length, 10);
+});
+
+check("computes TOTP codes from an otpauth URI", () => {
+	const plain = JSON.parse(
+		wasm.totpCode("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", 59),
+	);
+	assert.equal(plain.code, "287082");
+	assert.equal(plain.period, 30);
+	assert.equal(plain.remaining, 1);
+
+	const uri = JSON.parse(
+		wasm.totpCode(
+			"otpauth://totp/Bearwarden:alice?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&digits=8&period=60&algorithm=SHA1",
+			59,
+		),
+	);
+	assert.equal(uri.code, "84755224");
+	assert.equal(uri.digits, 8);
+	assert.equal(uri.period, 60);
+	assert.equal(uri.remaining, 1);
+	assert.throws(() => wasm.totpCode("otpauth://hotp/x?secret=MZXW6", 59));
+});
+
+check("exposes the public identity only", () => {
+	const session = wasm.unlockVault(wasm.createVault(PASSWORD, true), PASSWORD);
+	const identity = session.identity();
+	assert.ok(identity.includes("ml_dsa_signature"));
+	assert.ok(identity.includes("ed25519"));
+	assert.ok(!identity.includes("secret"));
+});
+
+console.log(`\nWASM smoke: ${checks} checks passed.`);

@@ -1,0 +1,20 @@
+[package]
+name = "bearwarden-vault"
+description = "Bearwarden local vault store, import, and export"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+bearwarden-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid = { version = "1", features = ["v4", "js"] }
+csv = "1.3"
+thiserror = "2"
+zeroize.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

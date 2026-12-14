@@ -270,3 +270,226 @@ fn init_refuses_to_overwrite_an_existing_vault() {
     assert!(!again.status.success());
     assert!(stderr(&again).contains("already exists"));
 }
+
+#[test]
+fn imports_bitwarden_json() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let home = dir.path().join("home");
+    init(&home);
+
+    let file = dir.path().join("bitwarden.json");
+    std::fs::write(
+        &file,
+        r#"{
+            "encrypted": false,
+            "items": [
+                {"type": 1, "name": "Bank", "notes": "imported",
+                 "login": {"username": "alice", "password": "s3cret-value",
+                           "uris": [{"uri": "https://bank.example"}]}},
+                {"type": 2, "name": "A note"}
+            ]
+        }"#,
+    )
+    .unwrap();
+
+    let import = run(
+        &home,
+        &["import", file.to_str().unwrap()],
+        &format!("{MASTER}\n"),
+    );
+    assert!(
+        import.status.success(),
+        "import failed: {}",
+        stderr(&import)
+    );
+    assert!(
+        stdout(&import).contains("Imported 1 login(s)"),
+        "{}",
+        stdout(&import)
+    );
+    assert!(stdout(&import).contains("Skipped 1"), "{}", stdout(&import));
+
+    let password = run(
+        &home,
+        &["get", "Bank", "--field", "password"],
+        &format!("{MASTER}\n"),
+    );
+    assert!(
+        password.status.success(),
+        "get failed: {}",
+        stderr(&password)
+    );
+    assert_eq!(stdout(&password).trim(), "s3cret-value");
+
+    let username = run(
+        &home,
+        &["get", "bank", "--field", "username"],
+        &format!("{MASTER}\n"),
+    );
+    assert_eq!(stdout(&username).trim(), "alice");
+}
+
+#[test]
+fn import_skip_existing_is_idempotent() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let home = dir.path().join("home");
+    init(&home);
+
+    let file = dir.path().join("logins.csv");
+    std::fs::write(
+        &file,
+        "name,url,username,password\nBank,https://bank.example,alice,s3cret-value\n",
+    )
+    .unwrap();
+
+    let first = run(
+        &home,
+        &["import", file.to_str().unwrap(), "--skip-existing"],
+        &format!("{MASTER}\n"),
+    );
+    assert!(first.status.success(), "import failed: {}", stderr(&first));
+
+    let second = run(
+        &home,
+        &["import", file.to_str().unwrap(), "--skip-existing"],
+        &format!("{MASTER}\n"),
+    );
+    assert!(second.status.success());
+    assert!(
+        stdout(&second).contains("Imported 0 login(s)"),
+        "{}",
+        stdout(&second)
+    );
+    assert!(stdout(&second).contains("Skipped 1"), "{}", stdout(&second));
+
+    let list = run(&home, &["list"], &format!("{MASTER}\n"));
+    assert_eq!(
+        stdout(&list).matches("Bank").count(),
+        1,
+        "{}",
+        stdout(&list)
+    );
+}
+
+#[test]
+fn export_requires_confirmation() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let home = dir.path().join("home");
+    init(&home);
+    add_generated(&home, "Bank", "alice", "bank.example");
+
+    let file = dir.path().join("export.json");
+    let refused = run(
+        &home,
+        &["export", file.to_str().unwrap()],
+        &format!("{MASTER}\n"),
+    );
+    assert!(!refused.status.success());
+    assert!(stderr(&refused).contains("--yes"));
+    assert!(!file.exists());
+
+    let exported = run(
+        &home,
+        &["export", file.to_str().unwrap(), "--yes"],
+        &format!("{MASTER}\n"),
+    );
+    assert!(
+        exported.status.success(),
+        "export failed: {}",
+        stderr(&exported)
+    );
+    assert!(file.exists());
+    let contents = std::fs::read_to_string(&file).unwrap();
+    assert!(contents.contains("Bank"));
+    assert!(contents.contains("\"encrypted\": false"));
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "export file must be private");
+    }
+
+    let overwrite = run(
+        &home,
+        &["export", file.to_str().unwrap(), "--yes"],
+        &format!("{MASTER}\n"),
+    );
+    assert!(!overwrite.status.success());
+    assert!(stderr(&overwrite).contains("--force"));
+}
+
+#[test]
+fn export_then_import_into_a_new_vault() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let first = dir.path().join("first");
+    init(&first);
+    let password = add_generated(&first, "Mail", "alice@example.com", "mail.example");
+
+    let export = dir.path().join("vault.csv");
+    let exported = run(
+        &first,
+        &[
+            "export",
+            export.to_str().unwrap(),
+            "--format",
+            "csv",
+            "--yes",
+        ],
+        &format!("{MASTER}\n"),
+    );
+    assert!(
+        exported.status.success(),
+        "export failed: {}",
+        stderr(&exported)
+    );
+
+    let second = dir.path().join("second");
+    init(&second);
+    let imported = run(
+        &second,
+        &["import", export.to_str().unwrap(), "--format", "csv"],
+        &format!("{MASTER}\n"),
+    );
+    assert!(
+        imported.status.success(),
+        "import failed: {}",
+        stderr(&imported)
+    );
+
+    let restored = run(
+        &second,
+        &["get", "Mail", "--field", "password"],
+        &format!("{MASTER}\n"),
+    );
+    assert!(
+        restored.status.success(),
+        "get failed: {}",
+        stderr(&restored)
+    );
+    assert_eq!(stdout(&restored).trim(), password);
+}
+
+#[test]
+fn totp_codes_are_generated_locally() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let home = dir.path().join("home");
+    init(&home);
+
+    let input =
+        format!("{MASTER}\nalice\nhttps://mail.example\n\nGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ\n");
+    let added = run(&home, &["add", "--generate", "Mail"], &input);
+    assert!(added.status.success(), "add failed: {}", stderr(&added));
+
+    let code = run(&home, &["totp", "Mail"], &format!("{MASTER}\n"));
+    assert!(code.status.success(), "totp failed: {}", stderr(&code));
+    let out = stdout(&code);
+    let value = out.split_whitespace().next().unwrap_or_default();
+    assert_eq!(value.len(), 6, "{out}");
+    assert!(value.chars().all(|c| c.is_ascii_digit()), "{out}");
+    assert!(out.contains("s remaining"), "{out}");
+
+    let missing = run(&home, &["totp", "Nope"], &format!("{MASTER}\n"));
+    assert!(!missing.status.success());
+    assert!(stderr(&missing).contains("no item named"));
+}

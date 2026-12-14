@@ -116,7 +116,9 @@ impl KdfParams {
 pub fn validate_master_password(password: &str) -> Result<()> {
     let chars = password.chars().count();
     if chars < MIN_MASTER_PASSWORD_CHARS {
-        return Err(Error::InvalidParameter("master password is too short"));
+        return Err(Error::InvalidParameter(
+            "master password must be at least 12 characters",
+        ));
     }
     if chars > MAX_MASTER_PASSWORD_CHARS {
         return Err(Error::InvalidParameter("master password is too long"));

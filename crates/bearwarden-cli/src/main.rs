@@ -2,19 +2,14 @@
 // Copyright (c) Bearwarden Contributors
 
 use anyhow::{Context, Result, bail};
-use bearwarden_core::{
-    AccountEnvelope, ItemContext, ItemEnvelope, KdfParams, create_account_with_params,
-    unlock_account,
-};
+use bearwarden_core::generator::{generate_passphrase, generate_password};
+use bearwarden_core::{KdfParams, TotpConfig};
+use bearwarden_vault::{ExportFormat, ImportFormat, Login, Store, export, parse};
 use clap::{Parser, Subcommand};
-use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use uuid::Uuid;
 use zeroize::Zeroizing;
-
-const STORE_VERSION: u8 = 1;
 
 #[derive(Parser, Debug)]
 #[command(
@@ -66,7 +61,7 @@ enum Command {
     Get {
         /// Item name (case-insensitive).
         name: String,
-        /// Field to print: password, username, url, notes, totp.
+        /// Field to print: name, password, username, url, notes, or totp.
         #[arg(long, default_value = "password")]
         field: String,
     },
@@ -92,31 +87,36 @@ enum Command {
     },
     /// Show the public hybrid identity bundle.
     Identity,
-}
-
-#[derive(Serialize, Deserialize)]
-struct Store {
-    v: u8,
-    owner_id: String,
-    account: AccountEnvelope,
-    items: Vec<StoredItem>,
-}
-
-#[derive(Serialize, Deserialize)]
-struct StoredItem {
-    id: String,
-    kind: String,
-    envelope: ItemEnvelope,
-}
-
-#[derive(Serialize, Deserialize)]
-struct Login {
-    name: String,
-    username: String,
-    password: String,
-    url: String,
-    notes: String,
-    totp: String,
+    /// Print the current TOTP code for an item.
+    Totp {
+        /// Item name (case-insensitive).
+        name: String,
+    },
+    /// Import logins from Bitwarden JSON/CSV or a Bearwarden export.
+    Import {
+        /// File to read, or `-` for stdin.
+        file: PathBuf,
+        /// Force a format: bearwarden, bitwarden, or csv. Detected by default.
+        #[arg(long)]
+        format: Option<String>,
+        /// Skip items whose name and username already exist in the vault.
+        #[arg(long)]
+        skip_existing: bool,
+    },
+    /// Export logins as plaintext for migration. Requires --yes.
+    Export {
+        /// File to write, or `-` for stdout.
+        file: PathBuf,
+        /// Format: bearwarden, bitwarden, csv, or bitwarden-csv.
+        #[arg(long, default_value = "bitwarden")]
+        format: String,
+        /// Confirm that you understand the output is unencrypted.
+        #[arg(long)]
+        yes: bool,
+        /// Replace an existing file.
+        #[arg(long)]
+        force: bool,
+    },
 }
 
 fn main() {
@@ -152,6 +152,18 @@ fn run() -> Result<()> {
         }
         Command::Remove { name, yes } => cmd_remove(&settings, &name, yes),
         Command::Identity => cmd_identity(&settings),
+        Command::Totp { name } => cmd_totp(&settings, &name),
+        Command::Import {
+            file,
+            format,
+            skip_existing,
+        } => cmd_import(&settings, &file, format.as_deref(), skip_existing),
+        Command::Export {
+            file,
+            format,
+            yes,
+            force,
+        } => cmd_export(&settings, &file, &format, yes, force),
     }
 }
 
@@ -178,21 +190,12 @@ fn cmd_init(settings: &Settings, mobile: bool) -> Result<()> {
         bail!("a vault already exists at {}", path.display());
     }
     let password = read_password(settings, "Choose a master password: ", true)?;
-    if password.chars().count() < 12 {
-        bail!("master password must be at least 12 characters");
-    }
     let kdf = if mobile {
         KdfParams::generate_mobile()?
     } else {
         KdfParams::generate()?
     };
-    let account = create_account_with_params(&password, kdf)?;
-    let store = Store {
-        v: STORE_VERSION,
-        owner_id: Uuid::new_v4().to_string(),
-        account: account.envelope,
-        items: Vec::new(),
-    };
+    let (store, _account) = Store::create(&password, kdf).context("creating vault")?;
     save_store(settings, &store)?;
     println!("Vault created at {}", path.display());
     println!("Items are encrypted locally. The master password cannot be recovered.");
@@ -203,7 +206,7 @@ fn cmd_init(settings: &Settings, mobile: bool) -> Result<()> {
 fn cmd_status(settings: &Settings) -> Result<()> {
     let store = load_store(settings)?;
     let password = read_password(settings, "Master password: ", false)?;
-    let account = unlock_account(&store.account, &password)?;
+    let account = store.unlock(&password)?;
     println!("Vault:    {}", store_path(settings).display());
     println!("Items:    {}", store.items.len());
     println!("Format:   v{}", store.v);
@@ -218,7 +221,7 @@ fn cmd_status(settings: &Settings) -> Result<()> {
 fn cmd_add(settings: &Settings, name: Option<String>, generate: bool) -> Result<()> {
     let mut store = load_store(settings)?;
     let password = read_password(settings, "Master password: ", false)?;
-    let account = unlock_account(&store.account, &password)?;
+    let account = store.unlock(&password)?;
 
     let name = match name {
         Some(name) if !name.trim().is_empty() => name.trim().to_owned(),
@@ -243,24 +246,17 @@ fn cmd_add(settings: &Settings, name: Option<String>, generate: bool) -> Result<
     let totp = prompt_line("TOTP secret or otpauth URI (optional): ")?;
 
     let login = Login {
-        name: name.clone(),
+        name,
         username,
         password,
         url,
         notes,
         totp,
     };
-    let id = Uuid::new_v4().to_string();
-    let kind = "login".to_owned();
-    let ctx = ItemContext {
-        owner_id: &store.owner_id,
-        item_id: &id,
-        item_type: &kind,
-    };
-    let envelope = account
-        .encrypt_json(&ctx, &login)
+    let name = login.name.clone();
+    store
+        .add_login(&account, login)
         .context("encrypting item")?;
-    store.items.push(StoredItem { id, kind, envelope });
     save_store(settings, &store)?;
     println!("Added {name}");
     Ok(())
@@ -273,30 +269,19 @@ fn cmd_list(settings: &Settings) -> Result<()> {
         return Ok(());
     }
     let password = read_password(settings, "Master password: ", false)?;
-    let account = unlock_account(&store.account, &password)?;
-    let mut rows = Vec::new();
-    for item in &store.items {
-        let ctx = ItemContext {
-            owner_id: &store.owner_id,
-            item_id: &item.id,
-            item_type: &item.kind,
-        };
-        match account.decrypt_json::<Login>(&ctx, &item.envelope) {
-            Ok(login) => rows.push(login),
-            Err(_) => rows.push(Login {
-                name: format!("<unreadable: {}>", item.id),
-                username: String::new(),
-                password: String::new(),
-                url: String::new(),
-                notes: String::new(),
-                totp: String::new(),
-            }),
-        }
+    let account = store.unlock(&password)?;
+    let (rows, failed) = store.list_logins(&account);
+    let mut rows: Vec<Login> = rows.into_iter().map(|(_, login)| login).collect();
+    for (id, _) in failed {
+        rows.push(Login {
+            name: format!("<unreadable: {id}>"),
+            ..Login::default()
+        });
     }
-    rows.sort_by_key(|a| a.name.to_lowercase());
+    rows.sort_by_key(|login| login.name.to_lowercase());
     let width = rows
         .iter()
-        .map(|r| r.name.chars().count())
+        .map(|login| login.name.chars().count())
         .max()
         .unwrap_or(4);
     for login in rows {
@@ -308,16 +293,13 @@ fn cmd_list(settings: &Settings) -> Result<()> {
 fn cmd_get(settings: &Settings, name: &str, field: &str) -> Result<()> {
     let store = load_store(settings)?;
     let password = read_password(settings, "Master password: ", false)?;
-    let account = unlock_account(&store.account, &password)?;
-    let login = find_login(&store, &account, name)?;
-    let value = match field {
-        "password" => login.password,
-        "username" => login.username,
-        "url" => login.url,
-        "notes" => login.notes,
-        "totp" => login.totp,
-        other => bail!("unknown field {other:?}; use password, username, url, notes, or totp"),
-    };
+    let account = store.unlock(&password)?;
+    let (_, login) = store.find_login(&account, name)?;
+    let value = login.field(field).ok_or_else(|| {
+        anyhow::anyhow!(
+            "unknown field {field:?}; use name, password, username, url, notes, or totp"
+        )
+    })?;
     println!("{value}");
     Ok(())
 }
@@ -325,8 +307,8 @@ fn cmd_get(settings: &Settings, name: &str, field: &str) -> Result<()> {
 fn cmd_remove(settings: &Settings, name: &str, yes: bool) -> Result<()> {
     let mut store = load_store(settings)?;
     let password = read_password(settings, "Master password: ", false)?;
-    let account = unlock_account(&store.account, &password)?;
-    let login = find_login(&store, &account, name)?;
+    let account = store.unlock(&password)?;
+    let (id, login) = store.find_login(&account, name)?;
     if !yes {
         let answer = prompt_line(&format!("Remove {}? [y/N] ", login.name))?;
         if !matches!(answer.to_lowercase().as_str(), "y" | "yes") {
@@ -334,21 +316,7 @@ fn cmd_remove(settings: &Settings, name: &str, yes: bool) -> Result<()> {
             return Ok(());
         }
     }
-    let before = store.items.len();
-    store.items.retain(|item| {
-        let ctx = ItemContext {
-            owner_id: &store.owner_id,
-            item_id: &item.id,
-            item_type: &item.kind,
-        };
-        match account.decrypt_json::<Login>(&ctx, &item.envelope) {
-            Ok(candidate) => !candidate.name.eq_ignore_ascii_case(&login.name),
-            Err(_) => true,
-        }
-    });
-    if store.items.len() == before {
-        bail!("item was not removed");
-    }
+    store.remove_login(&id)?;
     save_store(settings, &store)?;
     println!("Removed {}", login.name);
     Ok(())
@@ -357,49 +325,176 @@ fn cmd_remove(settings: &Settings, name: &str, yes: bool) -> Result<()> {
 fn cmd_identity(settings: &Settings) -> Result<()> {
     let store = load_store(settings)?;
     let password = read_password(settings, "Master password: ", false)?;
-    let account = unlock_account(&store.account, &password)?;
+    let _account = store.unlock(&password)?;
+    println!("{}", store.identity_json()?);
+    Ok(())
+}
+
+fn cmd_totp(settings: &Settings, name: &str) -> Result<()> {
+    let store = load_store(settings)?;
+    let password = read_password(settings, "Master password: ", false)?;
+    let account = store.unlock(&password)?;
+    let (_, login) = store.find_login(&account, name)?;
+    if login.totp.trim().is_empty() {
+        bail!("{} has no TOTP secret", login.name);
+    }
+    let config = TotpConfig::parse(&login.totp).context("invalid TOTP secret")?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or_default();
     println!(
-        "{}",
-        serde_json::to_string_pretty(account.identity_bundle())?
+        "{}  ({}s remaining)",
+        config.code(now),
+        config.remaining(now)
     );
     Ok(())
 }
 
-fn find_login(
-    store: &Store,
-    account: &bearwarden_core::UnlockedAccount,
-    name: &str,
-) -> Result<Login> {
-    let mut matches = Vec::new();
-    for item in &store.items {
-        let ctx = ItemContext {
-            owner_id: &store.owner_id,
-            item_id: &item.id,
-            item_type: &item.kind,
-        };
-        if let Ok(login) = account.decrypt_json::<Login>(&ctx, &item.envelope)
-            && login.name.eq_ignore_ascii_case(name)
+fn cmd_import(
+    settings: &Settings,
+    file: &Path,
+    format: Option<&str>,
+    skip_existing: bool,
+) -> Result<()> {
+    let bytes = read_input(file)?;
+    let format = match format {
+        Some(name) => ImportFormat::parse(name).ok_or_else(|| {
+            anyhow::anyhow!("unknown format {name:?}; use bearwarden, bitwarden, or csv")
+        })?,
+        None => ImportFormat::detect(&bytes),
+    };
+    let report = parse(format, &bytes)
+        .with_context(|| format!("parsing {} as {}", display_input(file), format.name()))?;
+
+    let mut store = load_store(settings)?;
+    let password = read_password(settings, "Master password: ", false)?;
+    let account = store.unlock(&password)?;
+
+    let existing: Vec<(String, String)> = if skip_existing {
+        store
+            .list_logins(&account)
+            .0
+            .into_iter()
+            .map(|(_, login)| (login.name.to_lowercase(), login.username.to_lowercase()))
+            .collect()
+    } else {
+        Vec::new()
+    };
+
+    let mut added = 0usize;
+    let mut skipped = report.skipped;
+    for login in report.items {
+        if skip_existing
+            && existing.iter().any(|(name, username)| {
+                *name == login.name.to_lowercase() && *username == login.username.to_lowercase()
+            })
         {
-            matches.push(login);
+            skipped += 1;
+            continue;
         }
+        store.add_login(&account, login)?;
+        added += 1;
     }
-    match matches.len() {
-        0 => bail!("no item named {name:?}"),
-        1 => Ok(matches.remove(0)),
-        _ => bail!("multiple items named {name:?}; rename one first"),
+    save_store(settings, &store)?;
+    println!("Imported {added} login(s) from {}", display_input(file));
+    if skipped > 0 {
+        println!("Skipped {skipped} item(s) that were empty, non-login, or already present");
     }
+    Ok(())
+}
+
+fn cmd_export(
+    settings: &Settings,
+    file: &Path,
+    format: &str,
+    yes: bool,
+    force: bool,
+) -> Result<()> {
+    if !yes {
+        bail!("export writes unencrypted secrets; re-run with --yes to confirm");
+    }
+    let format = ExportFormat::parse(format).ok_or_else(|| {
+        anyhow::anyhow!(
+            "unknown format {format:?}; use bearwarden, bitwarden, csv, or bitwarden-csv"
+        )
+    })?;
+    if file.as_os_str() != "-" && file.exists() && !force {
+        bail!("{} exists; pass --force to replace it", file.display());
+    }
+
+    let store = load_store(settings)?;
+    let password = read_password(settings, "Master password: ", false)?;
+    let account = store.unlock(&password)?;
+    let bytes = export(&store, &account, format)?;
+
+    if file.as_os_str() == "-" {
+        io::stdout().write_all(&bytes)?;
+        io::stdout().flush()?;
+        eprintln!("warning: unencrypted secrets were written to stdout");
+    } else {
+        write_private_file(file, &bytes)?;
+        println!(
+            "Exported {} item(s) as {} to {}",
+            store.items.len(),
+            format.name(),
+            file.display()
+        );
+        println!("warning: this file is not encrypted; delete it after migrating");
+    }
+    Ok(())
+}
+
+fn read_input(file: &Path) -> Result<Vec<u8>> {
+    if file.as_os_str() == "-" {
+        let mut bytes = Vec::new();
+        io::Read::read_to_end(&mut io::stdin(), &mut bytes)?;
+        Ok(bytes)
+    } else {
+        fs::read(file).with_context(|| format!("reading {}", file.display()))
+    }
+}
+
+fn display_input(file: &Path) -> String {
+    if file.as_os_str() == "-" {
+        "stdin".to_owned()
+    } else {
+        file.display().to_string()
+    }
+}
+
+fn write_private_file(path: &Path, bytes: &[u8]) -> Result<()> {
+    if let Some(parent) = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
+        fs::create_dir_all(parent).with_context(|| format!("creating {}", parent.display()))?;
+    }
+    let name = path
+        .file_name()
+        .ok_or_else(|| anyhow::anyhow!("invalid output path"))?
+        .to_string_lossy();
+    let tmp = path.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
+    let result = (|| -> Result<()> {
+        let mut file = open_private(&tmp)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&tmp, path)?;
+        restrict_file(path)?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result.with_context(|| format!("writing {}", path.display()))
 }
 
 fn load_store(settings: &Settings) -> Result<Store> {
     let path = store_path(settings);
     let bytes = fs::read(&path)
         .with_context(|| format!("no vault at {}; run `bearwarden init`", path.display()))?;
-    let store: Store = serde_json::from_slice(&bytes).context("parsing vault file")?;
-    if store.v != STORE_VERSION {
-        bail!("unsupported vault file version {}", store.v);
-    }
-    store.account.validate()?;
-    Ok(store)
+    Store::from_json(&bytes).context("parsing vault file")
 }
 
 fn save_store(settings: &Settings, store: &Store) -> Result<()> {
@@ -408,7 +503,7 @@ fn save_store(settings: &Settings, store: &Store) -> Result<()> {
     restrict_dir(&dir)?;
     let path = dir.join("vault.json");
     let tmp = dir.join(".vault.json.tmp");
-    let bytes = serde_json::to_vec_pretty(store)?;
+    let bytes = store.to_json()?;
 
     let mut file = open_private(&tmp).with_context(|| format!("writing {}", tmp.display()))?;
     if let Err(err) = file.write_all(&bytes).and_then(|_| file.sync_all()) {
@@ -510,92 +605,6 @@ fn prompt_line(prompt: &str) -> Result<String> {
         line.pop();
     }
     Ok(line)
-}
-
-fn generate_password(length: usize) -> String {
-    const UPPER: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ";
-    const LOWER: &[u8] = b"abcdefghijkmnopqrstuvwxyz";
-    const DIGITS: &[u8] = b"23456789";
-    const SYMBOLS: &[u8] = b"!@#$%^&*()-_=+[]{};:,.?/";
-    const ALL: &[u8] =
-        b"ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%^&*()-_=+[]{};:,.?/";
-
-    let length = length.clamp(12, 128);
-    let mut out = String::with_capacity(length);
-    // Guarantee one character from each class, then fill from the full set.
-    for set in [UPPER, LOWER, DIGITS, SYMBOLS] {
-        out.push(char::from(random_choice(set)));
-    }
-    while out.len() < length {
-        out.push(char::from(random_choice(ALL)));
-    }
-    let mut chars: Vec<char> = out.chars().collect();
-    shuffle(&mut chars);
-    chars.into_iter().collect()
-}
-
-fn generate_passphrase(words: usize) -> String {
-    // A fixed 256-word list gives exactly 8 bits per word. The default
-    // 10 words is ~80 bits; use more words for higher-value accounts.
-    const WORDLIST: &[&str] = &[
-        "acorn", "amber", "anchor", "apple", "arrow", "aspen", "atlas", "aurora", "badger",
-        "bamboo", "beacon", "beetle", "birch", "bison", "blossom", "breeze", "brook", "cactus",
-        "canyon", "cedar", "cinder", "citrus", "clover", "comet", "coral", "cosmos", "cotton",
-        "crimson", "crystal", "cypress", "dahlia", "dawn", "delta", "desert", "dolphin", "dune",
-        "eagle", "echo", "ember", "emerald", "falcon", "fern", "fjord", "flame", "flint", "forest",
-        "fossil", "frost", "galaxy", "garden", "gecko", "glacier", "glade", "granite", "grove",
-        "harbor", "hawk", "hazel", "heron", "hickory", "hill", "hollow", "horizon", "iceberg",
-        "indigo", "island", "ivory", "jade", "jasper", "jungle", "juniper", "kestrel", "keystone",
-        "lagoon", "lantern", "lark", "lava", "leaf", "lichen", "lilac", "lily", "lunar", "lynx",
-        "magnet", "mango", "maple", "marble", "meadow", "mesa", "meteor", "mint", "mist", "moon",
-        "moss", "mountain", "myrtle", "nectar", "night", "north", "oak", "oasis", "ocean", "olive",
-        "onyx", "opal", "orchid", "otter", "owl", "panda", "pebble", "pelican", "pepper", "petal",
-        "pine", "plum", "polar", "pond", "poppy", "prairie", "prism", "quartz", "quill", "rain",
-        "raven", "reef", "ridge", "river", "robin", "rock", "rose", "ruby", "sage", "sand",
-        "sapphire", "sequoia", "shadow", "shell", "silver", "sky", "slate", "snow", "solar",
-        "sparrow", "spruce", "star", "stone", "storm", "stream", "summit", "sun", "swan", "tide",
-        "tiger", "timber", "topaz", "trail", "tulip", "tundra", "turtle", "twilight", "valley",
-        "vapor", "velvet", "vine", "violet", "vista", "void", "willow", "wind", "wolf", "wren",
-        "yarrow", "zenith", "almond", "alpine", "antler", "apricot", "arbor", "arch", "arctic",
-        "aster", "autumn", "basalt", "bay", "beach", "bell", "berry", "bloom", "blue", "bolt",
-        "boulder", "bramble", "brick", "bridge", "bright", "bronze", "bubble", "bud", "butter",
-        "cabin", "cairn", "calm", "candle", "canoe", "cape", "castle", "cave", "chalk", "cherry",
-        "chestnut", "clay", "cliff", "cloud", "coast", "cobalt", "copper", "cove", "crane",
-        "creek", "crest", "crow", "crown", "daisy", "dale", "deer", "dew", "dove", "dragon",
-        "drum", "dusk", "earth", "east", "elm", "estuary", "fable", "feather", "field", "finch",
-        "fire", "fish", "flax", "flower", "fog", "fox", "fruit", "gale", "gem", "glow", "goose",
-        "gorge", "grape", "grass", "green", "gull", "hail", "hare",
-    ];
-    let count = words.clamp(10, 24);
-    (0..count)
-        .map(|_| WORDLIST[random_choice_index(WORDLIST.len())])
-        .collect::<Vec<_>>()
-        .join("-")
-}
-
-fn random_choice(set: &[u8]) -> u8 {
-    set[random_choice_index(set.len())]
-}
-
-fn random_choice_index(len: usize) -> usize {
-    // Rejection sampling avoids modulo bias.
-    let limit = 256 - (256 % len);
-    loop {
-        let mut byte = [0u8; 1];
-        if getrandom::fill(&mut byte).is_err() {
-            panic!("secure random generator failed");
-        }
-        if (byte[0] as usize) < limit {
-            return (byte[0] as usize) % len;
-        }
-    }
-}
-
-fn shuffle<T>(items: &mut [T]) {
-    for i in (1..items.len()).rev() {
-        let j = random_choice_index(i + 1);
-        items.swap(i, j);
-    }
 }
 
 fn short_fingerprint(bytes: &[u8]) -> String {

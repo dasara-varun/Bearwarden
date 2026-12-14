@@ -24,9 +24,11 @@
 
 pub mod aead;
 pub mod error;
+pub mod generator;
 pub mod hybrid;
 pub mod identity;
 pub mod kdf;
+pub mod totp;
 pub mod util;
 pub mod vault;
 
@@ -37,6 +39,7 @@ pub use identity::{
     IdentityBundle, IdentityPublic, IdentitySecret, ML_DSA_65_PUBLIC_LEN, ML_KEM_768_PUBLIC_LEN,
 };
 pub use kdf::{KdfParams, MIN_MASTER_PASSWORD_CHARS, validate_master_password};
+pub use totp::{TotpAlgorithm, TotpConfig};
 pub use vault::{
     ACCOUNT_VERSION, AccountEnvelope, ITEM_VERSION, ItemContext, ItemEnvelope, NewAccount,
     UnlockedAccount, create_account, create_account_with_params, decrypt_item, encrypt_item,

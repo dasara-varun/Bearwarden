@@ -1,0 +1,490 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) Bearwarden Contributors
+
+//! The on-disk and in-browser representation of a local-vault collection.
+//!
+//! A [`Store`] is the exact JSON document written by the CLI (`vault.json`) and
+//! by the web client (IndexedDB). It contains only the account envelope and
+//! opaque item envelopes; plaintext exists only while a [`UnlockedAccount`] is
+//! alive in memory.
+
+use bearwarden_core::{
+    AccountEnvelope, ItemContext, ItemEnvelope, KdfParams, UnlockedAccount,
+    create_account_with_params, unlock_account, validate_master_password,
+};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+use zeroize::Zeroizing;
+
+/// Version of the wrapper document. Independent of the crypto format version.
+pub const STORE_VERSION: u8 = 1;
+
+pub const ITEM_KIND_LOGIN: &str = "login";
+
+/// A decrypted login item. This is the only item kind in v1.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Login {
+    pub name: String,
+    pub username: String,
+    pub password: String,
+    pub url: String,
+    pub notes: String,
+    pub totp: String,
+}
+
+impl Login {
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            ..Self::default()
+        }
+    }
+
+    /// Trim the display name and reject empty names.
+    pub fn normalize(mut self) -> Result<Self, VaultError> {
+        self.name = self.name.trim().to_owned();
+        if self.name.is_empty() {
+            return Err(VaultError::EmptyName);
+        }
+        if self.name.chars().count() > 512 {
+            return Err(VaultError::NameTooLong);
+        }
+        Ok(self)
+    }
+
+    /// Field lookup used by the CLI and the web detail pane.
+    pub fn field(&self, field: &str) -> Option<&str> {
+        match field {
+            "name" => Some(&self.name),
+            "password" => Some(&self.password),
+            "username" => Some(&self.username),
+            "url" => Some(&self.url),
+            "notes" => Some(&self.notes),
+            "totp" => Some(&self.totp),
+            _ => None,
+        }
+    }
+}
+
+/// An encrypted item plus the identifiers bound into its AAD.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredItem {
+    pub id: String,
+    pub kind: String,
+    pub envelope: ItemEnvelope,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum VaultError {
+    #[error("item name is required")]
+    EmptyName,
+    #[error("item name is too long")]
+    NameTooLong,
+    #[error("no item named {0:?}")]
+    NotFound(String),
+    #[error("multiple items named {0:?}; rename one first")]
+    Ambiguous(String),
+    #[error("unsupported vault version {0}")]
+    UnsupportedVersion(u8),
+    #[error("vault contains duplicate item id {0}")]
+    DuplicateId(String),
+    #[error("item {0} is not a login")]
+    NotALogin(String),
+    #[error("{0} item(s) could not be decrypted; refusing to export a partial vault")]
+    UnreadableItems(usize),
+    #[error("CSV error: {0}")]
+    Csv(#[from] csv::Error),
+    #[error("I/O error: {0}")]
+    Io(#[from] std::io::Error),
+    #[error(transparent)]
+    Core(#[from] bearwarden_core::Error),
+    #[error("invalid vault document: {0}")]
+    Json(#[from] serde_json::Error),
+    #[error("invalid vault document: {0}")]
+    InvalidDocument(&'static str),
+}
+
+pub type Result<T, E = VaultError> = std::result::Result<T, E>;
+
+/// A decrypted login paired with its stable item id.
+pub type LoginRow = (String, Login);
+/// An item that failed to decrypt, with its id and the cryptographic error.
+pub type FailedItem = (String, bearwarden_core::Error);
+
+/// A local vault: one account envelope and zero or more encrypted items.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Store {
+    pub v: u8,
+    pub owner_id: String,
+    pub account: AccountEnvelope,
+    pub items: Vec<StoredItem>,
+}
+
+impl Store {
+    /// Create a new vault with a fresh owner id and KDF salt.
+    pub fn create(password: &str, kdf: KdfParams) -> Result<(Self, UnlockedAccount)> {
+        validate_master_password(password)?;
+        let account = create_account_with_params(password, kdf)?;
+        let store = Self {
+            v: STORE_VERSION,
+            owner_id: Uuid::new_v4().to_string(),
+            account: account.envelope,
+            items: Vec::new(),
+        };
+        Ok((store, account.unlocked))
+    }
+
+    /// Create a vault using the default interactive KDF profile.
+    pub fn create_default(password: &str) -> Result<(Self, UnlockedAccount)> {
+        Self::create(password, KdfParams::generate()?)
+    }
+
+    pub fn from_json(bytes: &[u8]) -> Result<Self> {
+        let store: Self = serde_json::from_slice(bytes)?;
+        store.validate()?;
+        Ok(store)
+    }
+
+    pub fn from_json_str(json: &str) -> Result<Self> {
+        Self::from_json(json.as_bytes())
+    }
+
+    pub fn to_json(&self) -> Result<Vec<u8>> {
+        Ok(serde_json::to_vec_pretty(self)?)
+    }
+
+    pub fn to_json_compact(&self) -> Result<String> {
+        Ok(serde_json::to_string(self)?)
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        if self.v != STORE_VERSION {
+            return Err(VaultError::UnsupportedVersion(self.v));
+        }
+        if self.owner_id.is_empty() {
+            return Err(VaultError::InvalidDocument("empty owner id"));
+        }
+        self.account.validate()?;
+        for (index, item) in self.items.iter().enumerate() {
+            item.envelope.validate()?;
+            if self.items[..index].iter().any(|other| other.id == item.id) {
+                return Err(VaultError::DuplicateId(item.id.clone()));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn unlock(&self, password: &str) -> Result<UnlockedAccount> {
+        self.validate()?;
+        Ok(unlock_account(&self.account, password)?)
+    }
+
+    fn context<'a>(&'a self, item: &'a StoredItem) -> ItemContext<'a> {
+        ItemContext {
+            owner_id: &self.owner_id,
+            item_id: &item.id,
+            item_type: &item.kind,
+        }
+    }
+
+    /// Encrypt and append a login, returning its new id.
+    pub fn add_login(&mut self, account: &UnlockedAccount, login: Login) -> Result<String> {
+        let login = login.normalize()?;
+        let id = Uuid::new_v4().to_string();
+        let ctx = ItemContext {
+            owner_id: &self.owner_id,
+            item_id: &id,
+            item_type: ITEM_KIND_LOGIN,
+        };
+        let envelope = account.encrypt_json(&ctx, &login)?;
+        self.items.push(StoredItem {
+            id: id.clone(),
+            kind: ITEM_KIND_LOGIN.to_owned(),
+            envelope,
+        });
+        Ok(id)
+    }
+
+    /// Re-encrypt an existing login in place, preserving its id and kind.
+    pub fn update_login(
+        &mut self,
+        account: &UnlockedAccount,
+        id: &str,
+        login: Login,
+    ) -> Result<()> {
+        let login = login.normalize()?;
+        let index = self
+            .items
+            .iter()
+            .position(|item| item.id == id)
+            .ok_or_else(|| VaultError::NotFound(id.to_owned()))?;
+        if self.items[index].kind != ITEM_KIND_LOGIN {
+            return Err(VaultError::NotALogin(id.to_owned()));
+        }
+        let kind = self.items[index].kind.clone();
+        let ctx = ItemContext {
+            owner_id: &self.owner_id,
+            item_id: id,
+            item_type: &kind,
+        };
+        let envelope = account.encrypt_json(&ctx, &login)?;
+        self.items[index] = StoredItem {
+            id: id.to_owned(),
+            kind,
+            envelope,
+        };
+        Ok(())
+    }
+
+    pub fn login(&self, account: &UnlockedAccount, id: &str) -> Result<Login> {
+        let item = self
+            .items
+            .iter()
+            .find(|item| item.id == id)
+            .ok_or_else(|| VaultError::NotFound(id.to_owned()))?;
+        if item.kind != ITEM_KIND_LOGIN {
+            return Err(VaultError::NotALogin(item.id.clone()));
+        }
+        Ok(account.decrypt_json(&self.context(item), &item.envelope)?)
+    }
+
+    /// Decrypt every login. Unreadable items are returned as errors with their id
+    /// so the caller can show them without silently dropping data.
+    pub fn list_logins(&self, account: &UnlockedAccount) -> (Vec<LoginRow>, Vec<FailedItem>) {
+        let mut rows = Vec::new();
+        let mut failed = Vec::new();
+        for item in &self.items {
+            if item.kind != ITEM_KIND_LOGIN {
+                continue;
+            }
+            match account.decrypt_json::<Login>(&self.context(item), &item.envelope) {
+                Ok(login) => rows.push((item.id.clone(), login)),
+                Err(err) => failed.push((item.id.clone(), err)),
+            }
+        }
+        rows.sort_by_key(|(_, login)| login.name.to_lowercase());
+        (rows, failed)
+    }
+
+    /// Find exactly one login by case-insensitive name.
+    pub fn find_login(&self, account: &UnlockedAccount, name: &str) -> Result<(String, Login)> {
+        let (rows, _) = self.list_logins(account);
+        let mut matches: Vec<_> = rows
+            .into_iter()
+            .filter(|(_, login)| login.name.eq_ignore_ascii_case(name.trim()))
+            .collect();
+        match matches.len() {
+            0 => Err(VaultError::NotFound(name.trim().to_owned())),
+            1 => Ok(matches.remove(0)),
+            _ => Err(VaultError::Ambiguous(name.trim().to_owned())),
+        }
+    }
+
+    pub fn remove_login(&mut self, id: &str) -> Result<StoredItem> {
+        match self.items.iter().position(|item| item.id == id) {
+            Some(index) => Ok(self.items.remove(index)),
+            None => Err(VaultError::NotFound(id.to_owned())),
+        }
+    }
+
+    /// Export the public hybrid identity bundle.
+    pub fn identity_json(&self) -> Result<String> {
+        Ok(serde_json::to_string_pretty(&self.account.identity)?)
+    }
+
+    /// In-memory copy with every secret-bearing string zeroized on drop.
+    pub fn to_zeroizing_json(&self) -> Result<Zeroizing<String>> {
+        Ok(Zeroizing::new(self.to_json_compact()?))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bearwarden_core::KdfParams;
+
+    // A cheap KDF profile keeps the suite fast. Production uses KdfParams::generate.
+    fn params() -> KdfParams {
+        KdfParams {
+            m_cost: 8 * 1024,
+            t_cost: 1,
+            p_cost: 1,
+            salt: "AAAAAAAAAAAAAAAAAAAAAA==".to_owned(),
+            ..KdfParams::default()
+        }
+    }
+
+    const PASSWORD: &str = "correct horse battery staple";
+
+    fn vault() -> (Store, UnlockedAccount) {
+        Store::create(PASSWORD, params()).unwrap()
+    }
+
+    #[test]
+    fn create_unlock_round_trip() {
+        let (store, account) = vault();
+        let json = store.to_json().unwrap();
+        let loaded = Store::from_json(&json).unwrap();
+        let unlocked = loaded.unlock(PASSWORD).unwrap();
+        assert_eq!(account.account_key(), unlocked.account_key());
+        assert!(loaded.items.is_empty());
+    }
+
+    #[test]
+    fn short_password_rejected() {
+        assert!(matches!(
+            Store::create("short", params()),
+            Err(VaultError::Core(_))
+        ));
+    }
+
+    #[test]
+    fn add_list_get_remove() {
+        let (mut store, account) = vault();
+        let id = store
+            .add_login(
+                &account,
+                Login {
+                    name: "  GitHub  ".into(),
+                    username: "octocat".into(),
+                    password: "hunter2-hunter2".into(),
+                    ..Login::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(store.items.len(), 1);
+
+        let (rows, failed) = store.list_logins(&account);
+        assert!(failed.is_empty());
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].1.name, "GitHub");
+
+        let login = store.login(&account, &id).unwrap();
+        assert_eq!(login.username, "octocat");
+        let (found_id, found) = store.find_login(&account, "github").unwrap();
+        assert_eq!(found_id, id);
+        assert_eq!(found.name, "GitHub");
+
+        store.remove_login(&id).unwrap();
+        assert!(store.items.is_empty());
+    }
+
+    #[test]
+    fn update_login_reencrypts_in_place() {
+        let (mut store, account) = vault();
+        let id = store.add_login(&account, Login::new("Old name")).unwrap();
+        let mut login = store.login(&account, &id).unwrap();
+        login.name = "New name".into();
+        login.password = "changed-secret".into();
+        store.update_login(&account, &id, login).unwrap();
+
+        assert_eq!(store.items.len(), 1);
+        assert_eq!(store.items[0].id, id);
+        let reloaded = Store::from_json(&store.to_json().unwrap()).unwrap();
+        let unlocked = reloaded.unlock(PASSWORD).unwrap();
+        let login = reloaded.login(&unlocked, &id).unwrap();
+        assert_eq!(login.name, "New name");
+        assert_eq!(login.password, "changed-secret");
+    }
+
+    #[test]
+    fn duplicate_names_are_ambiguous() {
+        let (mut store, account) = vault();
+        store.add_login(&account, Login::new("Mail")).unwrap();
+        store.add_login(&account, Login::new("mail")).unwrap();
+        assert!(matches!(
+            store.find_login(&account, "MAIL"),
+            Err(VaultError::Ambiguous(_))
+        ));
+    }
+
+    #[test]
+    fn empty_names_are_rejected() {
+        let (mut store, account) = vault();
+        assert!(matches!(
+            store.add_login(&account, Login::new("   ")),
+            Err(VaultError::EmptyName)
+        ));
+        assert!(store.items.is_empty());
+    }
+
+    #[test]
+    fn ciphertext_contains_no_plaintext() {
+        let (mut store, account) = vault();
+        store
+            .add_login(
+                &account,
+                Login {
+                    name: "Bank".into(),
+                    username: "alice".into(),
+                    password: "s3cret-unique-value".into(),
+                    notes: "recovery codes".into(),
+                    ..Login::default()
+                },
+            )
+            .unwrap();
+        let json = String::from_utf8(store.to_json().unwrap()).unwrap();
+        for needle in ["s3cret-unique-value", "alice", "recovery codes"] {
+            assert!(!json.contains(needle), "vault JSON leaked {needle}");
+        }
+    }
+
+    #[test]
+    fn wrong_password_does_not_decrypt() {
+        let (mut store, account) = vault();
+        store.add_login(&account, Login::new("Mail")).unwrap();
+        assert!(store.unlock("wrong password, long enough").is_err());
+    }
+
+    #[test]
+    fn aad_binds_item_identity() {
+        let (mut store, account) = vault();
+        let id = store.add_login(&account, Login::new("Mail")).unwrap();
+        let mut item = store.items[0].clone();
+        let original = item.envelope.clone();
+        // Swap ids: the envelope now sits under a different AAD context.
+        item.id = format!("{id}-moved");
+        store.items[0] = item;
+        assert!(store.login(&account, &format!("{id}-moved")).is_err());
+        store.items[0].envelope = original;
+    }
+
+    #[test]
+    fn json_round_trip_preserves_items() {
+        let (mut store, account) = vault();
+        let id = store
+            .add_login(
+                &account,
+                Login {
+                    name: "Mail".into(),
+                    password: "pw".into(),
+                    ..Login::default()
+                },
+            )
+            .unwrap();
+        let reloaded = Store::from_json(&store.to_json().unwrap()).unwrap();
+        let unlocked = reloaded.unlock(PASSWORD).unwrap();
+        assert_eq!(reloaded.login(&unlocked, &id).unwrap().name, "Mail");
+    }
+
+    #[test]
+    fn unsupported_store_version_rejected() {
+        let (mut store, _) = vault();
+        store.v = 9;
+        let json = serde_json::to_vec(&store).unwrap();
+        assert!(matches!(
+            Store::from_json(&json),
+            Err(VaultError::UnsupportedVersion(9))
+        ));
+    }
+
+    #[test]
+    fn identity_json_is_public_only() {
+        let (store, _) = vault();
+        let json = store.identity_json().unwrap();
+        assert!(json.contains("ed25519"));
+        assert!(json.contains("ml_dsa_signature"));
+        assert!(!json.contains("secret"));
+        assert!(!json.contains("\\\"ml_dsa\\\""));
+    }
+}

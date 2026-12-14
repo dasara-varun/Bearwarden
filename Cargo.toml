@@ -3,6 +3,8 @@ resolver = "3"
 members = [
     "crates/bearwarden-core",
     "crates/bearwarden-cli",
+    "crates/bearwarden-vault",
+    "crates/bearwarden-wasm",
 ]
 
 [workspace.package]
@@ -14,12 +16,15 @@ repository = "https://github.com/bearwarden/bearwarden"
 
 [workspace.dependencies]
 bearwarden-core = { path = "crates/bearwarden-core" }
+bearwarden-vault = { path = "crates/bearwarden-vault" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
 zeroize = { version = "1", features = ["derive"] }
 base64 = "0.23"
 sha2 = "0.11"
+sha1 = "0.11"
+hmac = "0.13"
 hkdf = "0.13"
 argon2 = "0.6"
 aes-gcm = "0.11"

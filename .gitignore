@@ -12,3 +12,6 @@ node_modules/
 dist/
 coverage/
 /tmp
+web/src/wasm/
+web/.vite/
+*.tsbuildinfo
