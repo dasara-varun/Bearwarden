@@ -7,6 +7,7 @@
 //! documents are the same JSON the CLI writes, and every secret crosses the
 //! boundary only when the UI explicitly asks for it.
 
+use bearwarden_api::{CipherBlob, RegistrationKeys, RemoteCipher};
 use bearwarden_core::generator::{generate_passphrase, generate_password};
 use bearwarden_core::{KdfParams, TotpConfig};
 use bearwarden_vault::{ExportFormat, ImportFormat, Login, Store};
@@ -88,6 +89,33 @@ pub fn totp_code(secret: &str, unix_seconds: f64) -> Result<String, JsError> {
         "digits": config.digits(),
         "period": config.period(),
         "remaining": config.remaining(time),
+    })
+    .to_string())
+}
+
+/// Bitwarden-compatible server authentication hash for registration/login.
+///
+/// Used only for the server handshake; vault encryption keeps its own Argon2id
+/// KDF and never uses this value.
+#[wasm_bindgen(js_name = authHash)]
+pub fn auth_hash(password: &str, email: &str, iterations: u32) -> Result<String, JsError> {
+    if iterations == 0 || iterations > 10_000_000 {
+        return Err(JsError::new("unreasonable KDF iteration count"));
+    }
+    Ok(bearwarden_api::master_password_hash(
+        password, email, iterations,
+    ))
+}
+
+/// Opaque registration keys derived from a vault document.
+#[wasm_bindgen(js_name = registrationKeys)]
+pub fn registration_keys(store_json: &str) -> Result<String, JsError> {
+    let store = Store::from_json_str(store_json).map_err(js_err)?;
+    let keys = RegistrationKeys::from_store(&store).map_err(js_err)?;
+    Ok(json!({
+        "key": keys.key,
+        "publicKey": keys.public_key,
+        "wrappedPrivateKey": keys.wrapped_private_key,
     })
     .to_string())
 }
@@ -276,6 +304,75 @@ impl Session {
     #[wasm_bindgen(js_name = identity)]
     pub fn identity(&self) -> Result<String, JsError> {
         self.store.identity_json().map_err(js_err)
+    }
+
+    /// The owner id bound into every item's AAD.
+    #[wasm_bindgen(js_name = ownerId)]
+    pub fn owner_id(&self) -> String {
+        self.store.owner_id.clone()
+    }
+
+    /// Re-bind all items to a server-assigned profile id, re-encrypting them.
+    #[wasm_bindgen(js_name = rebindOwner)]
+    pub fn rebind_owner(&mut self, owner_id: &str) -> Result<(), JsError> {
+        self.store
+            .rebind_owner(&self.account, owner_id)
+            .map_err(js_err)
+    }
+
+    /// The opaque v2 blob to upload for one local item.
+    #[wasm_bindgen(js_name = blobForItem)]
+    pub fn blob_for_item(&self, id: &str) -> Result<String, JsError> {
+        let item = self
+            .store
+            .items
+            .iter()
+            .find(|item| item.id == id)
+            .ok_or_else(|| JsError::new("item not found"))?;
+        CipherBlob::new(item).encode().map_err(js_err)
+    }
+
+    /// Decrypt and merge remote ciphers from `/api/sync`.
+    ///
+    /// Returns `{added, present, failed:[{serverId,error}], items:[{id,serverId}]}`.
+    /// Unreadable or non-blob ciphers are reported in `failed`, never silently
+    /// dropped, and existing local items are left untouched.
+    #[wasm_bindgen(js_name = pullCiphers)]
+    pub fn pull_ciphers(&mut self, ciphers_json: &str) -> Result<String, JsError> {
+        let ciphers: Vec<RemoteCipher> = serde_json::from_str(ciphers_json).map_err(js_err)?;
+        let mut added = 0usize;
+        let mut present = 0usize;
+        let mut failed = Vec::new();
+        let mut items = Vec::new();
+        for cipher in &ciphers {
+            if cipher.deleted_date.is_some() {
+                continue;
+            }
+            match bearwarden_api::decrypt_remote(&self.account, &self.store.owner_id, cipher) {
+                Ok(remote) => {
+                    let item_id = remote.item.id.clone();
+                    items.push(json!({ "id": item_id, "serverId": remote.server_id }));
+                    if self.store.items.iter().any(|item| item.id == item_id) {
+                        present += 1;
+                    } else {
+                        self.store
+                            .insert_item(&self.account, remote.item)
+                            .map_err(js_err)?;
+                        added += 1;
+                    }
+                }
+                Err(error) => {
+                    failed.push(json!({ "serverId": cipher.id, "error": error.to_string() }));
+                }
+            }
+        }
+        Ok(json!({
+            "added": added,
+            "present": present,
+            "failed": failed,
+            "items": items,
+        })
+        .to_string())
     }
 
     /// Counts for the health strip: total, readable, and unreadable items.

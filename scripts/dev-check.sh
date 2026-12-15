@@ -26,6 +26,7 @@ if command -v node >/dev/null 2>&1 && command -v wasm-bindgen >/dev/null 2>&1; t
 	printf '==> wasm build and smoke test\n'
 	./scripts/build-wasm.sh >/dev/null
 	node ./scripts/test-wasm.cjs >/dev/null
+	node ./scripts/test-web-sync.mjs >/dev/null
 	if [ -d web/node_modules ] && command -v npm >/dev/null 2>&1; then
 		printf '==> web typecheck and build\n'
 		(cd web && npm run build >/dev/null)

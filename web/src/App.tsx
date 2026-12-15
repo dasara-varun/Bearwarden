@@ -8,18 +8,36 @@ import { Icon } from "./icons";
 import { ItemEditor, type EditorValues } from "./ItemEditor";
 import { Settings } from "./Settings";
 import {
+	deleteSyncState,
 	deleteVault,
+	loadSyncState,
 	loadTheme,
 	loadVault,
+	saveSyncState,
 	saveTheme,
 	saveVault,
 	type Theme,
 } from "./storage";
+import {
+	createCipher,
+	login as serverLogin,
+	normalizeEmail,
+	normalizeServer,
+	prelogin,
+	registerAccount,
+	SyncError,
+	syncVault,
+	updateCipher,
+	type PullReport,
+	type SyncState,
+} from "./sync";
 import { VaultScreen } from "./VaultScreen";
 import { Welcome } from "./Welcome";
 import {
+	authHash,
 	createVault,
 	initCore,
+	registrationKeys,
 	unlockVault,
 	vaultMeta,
 	type ExportFormat,
@@ -51,6 +69,7 @@ export default function App() {
 	const [resetOpen, setResetOpen] = useState(false);
 	const [theme, setTheme] = useState<Theme>(() => loadTheme());
 	const [toasts, setToasts] = useState<ToastMessage[]>([]);
+	const [syncState, setSyncState] = useState<SyncState | null>(null);
 
 	const dismissToast = useCallback((id: number) => {
 		setToasts((current) => current.filter((toast) => toast.id !== id));
@@ -69,8 +88,9 @@ export default function App() {
 		let cancelled = false;
 		initCore()
 			.then(async () => {
-				const stored = await loadVault();
+				const [stored, savedSync] = await Promise.all([loadVault(), loadSyncState()]);
 				if (cancelled) return;
+				setSyncState(savedSync);
 				if (stored) {
 					try {
 						setMeta(vaultMeta(stored));
@@ -295,8 +315,115 @@ export default function App() {
 		return session.storeJson();
 	}
 
+	async function handleSyncRegister(server: string, email: string, password: string) {
+		if (!session) throw new Error("Vault is locked");
+		const base = normalizeServer(server);
+		const normalized = normalizeEmail(email);
+		if (!normalized.includes("@") || normalized.length < 5) {
+			throw new Error("Enter a valid email address");
+		}
+		const keys = registrationKeys(session.storeJson());
+		await prelogin(base, normalized);
+		await registerAccount(base, normalized, "Bearwarden user", password, keys, authHash);
+		const token = await serverLogin(base, normalized, password, authHash);
+		const remote = await syncVault(base, token);
+		session.rebindOwner(remote.profile.id);
+		await persist(session);
+		const next: SyncState = { server: base, email: normalized, items: {} };
+		setSyncState(next);
+		await saveSyncState(next);
+		const local = JSON.parse(session.list()) as LoginSummary[];
+		let uploaded = 0;
+		try {
+			for (const item of local) {
+				const blob = session.blobForItem(item.id);
+				next.items[item.id] = await createCipher(base, token, blob);
+				uploaded += 1;
+				setSyncState({ ...next, items: { ...next.items } });
+				await saveSyncState(next);
+			}
+		} catch (cause) {
+			const reason = cause instanceof Error ? cause.message : "upload failed";
+			throw new Error(
+				`Account created and bound, but uploading stopped after ${uploaded} of ${local.length} item(s): ${reason}. Use Push changes to retry.`,
+			);
+		}
+		return `Connected to ${base} as ${normalized} · uploaded ${uploaded} item${
+			uploaded === 1 ? "" : "s"
+		}.`;
+	}
+
+	async function handleSyncPush(password: string) {
+		if (!session) throw new Error("Vault is locked");
+		if (!syncState) throw new Error("Not connected to a server");
+		const token = await serverLogin(syncState.server, syncState.email, password, authHash);
+		const remote = await syncVault(syncState.server, token);
+		if (session.ownerId() !== remote.profile.id) {
+			throw new Error(
+				"This local vault is bound to a different server account. Restore the matching encrypted backup first.",
+			);
+		}
+		const local = JSON.parse(session.list()) as LoginSummary[];
+		const next: SyncState = { ...syncState, items: { ...syncState.items } };
+		let created = 0;
+		let updated = 0;
+		try {
+			for (const item of local) {
+				const blob = session.blobForItem(item.id);
+				const serverId = next.items[item.id];
+				if (serverId) {
+					try {
+						await updateCipher(syncState.server, token, serverId, blob);
+					} catch (cause) {
+						if (cause instanceof SyncError && cause.status === 404) {
+							next.items[item.id] = await createCipher(syncState.server, token, blob);
+							created += 1;
+						} else {
+							throw cause;
+						}
+					}
+					if (serverId === next.items[item.id]) updated += 1;
+				} else {
+					next.items[item.id] = await createCipher(syncState.server, token, blob);
+					created += 1;
+				}
+			}
+		} finally {
+			setSyncState({ ...next, items: { ...next.items } });
+			await saveSyncState(next);
+		}
+		return { created, updated };
+	}
+
+	async function handleSyncPull(password: string): Promise<PullReport> {
+		if (!session) throw new Error("Vault is locked");
+		if (!syncState) throw new Error("Not connected to a server");
+		const token = await serverLogin(syncState.server, syncState.email, password, authHash);
+		const remote = await syncVault(syncState.server, token);
+		if (session.ownerId() !== remote.profile.id) {
+			throw new Error(
+				"This local vault is bound to a different server account. Restore the matching encrypted backup first.",
+			);
+		}
+		const report = JSON.parse(
+			session.pullCiphers(JSON.stringify(remote.ciphers)),
+		) as PullReport;
+		if (report.added > 0) await persist(session);
+		const next: SyncState = { ...syncState, items: { ...syncState.items } };
+		for (const mapping of report.items) next.items[mapping.id] = mapping.serverId;
+		setSyncState(next);
+		await saveSyncState(next);
+		return report;
+	}
+
+	async function handleSyncDisconnect() {
+		await deleteSyncState();
+		setSyncState(null);
+	}
+
 	async function handleReset() {
 		await deleteVault();
+		setSyncState(null);
 		session?.free();
 		setSession(null);
 		setStoreJson(null);
@@ -387,6 +514,11 @@ export default function App() {
 					onExport={handleExport}
 					onExportVault={handleExportVault}
 					onImport={handleImport}
+					sync={syncState}
+					onSyncRegister={handleSyncRegister}
+					onSyncPush={handleSyncPush}
+					onSyncPull={handleSyncPull}
+					onSyncDisconnect={handleSyncDisconnect}
 					onClose={() => setShowSettings(false)}
 					notify={notify}
 				/>

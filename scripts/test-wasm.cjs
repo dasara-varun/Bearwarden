@@ -187,4 +187,62 @@ check("exposes the public identity only", () => {
 	assert.ok(!identity.includes("secret"));
 });
 
+check("derives server auth hash and registration keys", () => {
+	const store = wasm.createVault(PASSWORD, true);
+	const hash = wasm.authHash(PASSWORD, "Alice@Example.com", 1000);
+	assert.equal(hash.length, 44);
+	assert.equal(hash, wasm.authHash(PASSWORD, "alice@example.com", 1000));
+	assert.notEqual(hash, wasm.authHash(PASSWORD, "bob@example.com", 1000));
+	assert.throws(() => wasm.authHash(PASSWORD, "a@example.com", 0));
+	const keys = JSON.parse(wasm.registrationKeys(store));
+	assert.ok(keys.key.startsWith("2."));
+	assert.ok(keys.publicKey.length > 100);
+	assert.ok(keys.wrappedPrivateKey.length > 20);
+});
+
+check("produces and merges v2 cipher blobs with AAD binding", () => {
+	const session = wasm.unlockVault(wasm.createVault(PASSWORD, true), PASSWORD);
+	const id = session.addLogin("GitHub", "octocat", "s3cret", "https://github.com", "", "");
+	const blobText = session.blobForItem(id);
+	const blob = JSON.parse(blobText);
+	assert.equal(blob.format_version, 2);
+	assert.equal(blob.id, id);
+	assert.equal(blob.kind, "login");
+	assert.ok(!blobText.includes("s3cret"));
+	assert.ok(!blobText.includes("octocat"));
+
+	// Pulling our own active cipher reports it as already present and maps ids.
+	const pull = JSON.parse(
+		session.pullCiphers(JSON.stringify([{ id: "server-1", type: 1, data: blobText }])),
+	);
+	assert.equal(pull.added, 0);
+	assert.equal(pull.present, 1);
+	assert.deepEqual(pull.failed, []);
+	assert.deepEqual(pull.items, [{ id, serverId: "server-1" }]);
+
+	// A tampered cipher is reported as failed rather than crashing.
+	const tampered = blobText.replace(/"ciphertext":"[^"]+"/, '"ciphertext":"AAAA"');
+	const bad = JSON.parse(
+		session.pullCiphers(JSON.stringify([{ id: "server-2", type: 1, data: tampered }])),
+	);
+	assert.equal(bad.added, 0);
+	assert.equal(bad.failed.length, 1);
+	assert.equal(bad.failed[0].serverId, "server-2");
+
+	// Re-binding changes the owner and keeps items readable under the new owner.
+	const newOwner = "11111111-1111-4111-8111-111111111111";
+	session.rebindOwner(newOwner);
+	assert.equal(session.ownerId(), newOwner);
+	const rebound = wasm.unlockVault(session.storeJson(), PASSWORD);
+	assert.equal(JSON.parse(rebound.getLogin(id)).password, "s3cret");
+
+	// Cross-vault pulls fail closed because the AAD owner differs.
+	const other = wasm.unlockVault(wasm.createVault(PASSWORD, true), PASSWORD);
+	const cross = JSON.parse(
+		other.pullCiphers(JSON.stringify([{ id: "server-1", type: 1, data: blobText }])),
+	);
+	assert.equal(cross.added, 0);
+	assert.equal(cross.failed.length, 1);
+});
+
 console.log(`\nWASM smoke: ${checks} checks passed.`);

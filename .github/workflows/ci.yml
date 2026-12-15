@@ -81,6 +81,9 @@ jobs:
       - name: WASM smoke test
         run: node ./scripts/test-wasm.cjs
 
+      - name: Web sync client test
+        run: node ./scripts/test-web-sync.mjs
+
       - name: Build web client
         working-directory: web
         run: npm run build

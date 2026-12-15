@@ -2,7 +2,7 @@
 
 The browser client in `web/` is a React + Vite app that runs the shared Rust core
 through WebAssembly. It is the reference UI for the hosted service and a usable
-local vault today.
+local vault today, with optional server sync for newly connected accounts.
 
 ## Architecture
 
@@ -24,7 +24,9 @@ IndexedDB  ──►  ciphertext only (`vault.json` document)
   `npm run build`).
 - Only the wrapper document reaches storage. Plaintext exists in the `Session`
   object in memory and is dropped by `session.free()` on lock.
-- The app makes no network requests at runtime. The WASM file is same-origin.
+- The app makes no third-party requests. The WASM file is same-origin; if you
+  connect a server from Settings, the browser calls only that server URL
+  (`/identity/*` and `/api/*`). The sync client lives in `web/src/sync.ts`.
 
 ## Build and run
 
@@ -44,10 +46,12 @@ Requirements: Node 22+, Rust with the `wasm32-unknown-unknown` target, and
 | Key | Where | Contents |
 |---|---|---|
 | `vault` | IndexedDB `bearwarden` / `kv`, localStorage fallback | Encrypted `vault.json` document |
+| `sync` | IndexedDB `bearwarden` / `kv`, localStorage fallback | Server URL, account email, and local-item-id → server-cipher-id mapping (no secrets) |
 | `bearwarden.theme` | localStorage | `light`, `dark`, or absent for system |
 
-Nothing else is persisted, and nothing is sent anywhere. Browser storage is
-origin-bound: a vault created at one origin is invisible at another.
+Tokens, master passwords, and derived keys are never persisted. Browser storage
+is origin-bound: a vault created at one origin is invisible at another. Deleting
+the vault also deletes the sync mapping.
 
 ## Flows
 
@@ -68,6 +72,15 @@ origin-bound: a vault created at one origin is invisible at another.
   activity. `Ctrl+Shift+L` locks immediately.
 - **TOTP**: codes are generated from a raw base32 secret or a full
   `otpauth://totp/...` URI. The detail pane shows a countdown ring.
+- **Server sync**: Settings → Server sync creates a new account for the supplied
+  email on an unmodified Vaultwarden/Bearwarden server, generates the Bitwarden
+  PBKDF2 authentication hash in WASM (never sent as a raw password), rebinds the
+  local vault owner to the server profile id, and uploads each item as an opaque
+  v2 blob in `ciphers.data`. Later operations ask for the master password again,
+  sign in for a short-lived token kept in memory, and either push new/changed
+  items or pull missing remote items. Existing local items win on id conflicts;
+  deletes are not propagated. The UI must be served from the same origin as the
+  server (or the server must allow the origin via CORS).
 
 ## Keyboard shortcuts
 
@@ -95,10 +108,15 @@ origin-bound: a vault created at one origin is invisible at another.
 
 ## Verification
 
-- `cargo test --workspace` — core, vault, and CLI tests (74).
-- `node scripts/test-wasm.cjs` — 13 end-to-end checks against the Node WASM build:
+- `cargo test --workspace` — workspace Rust tests (including sync API tests).
+- `node scripts/test-wasm.cjs` — 15 end-to-end checks against the Node WASM build:
   create/unlock, wrong password, CRUD, rename, AAD tamper detection, import/export,
-  idempotent import, generators, TOTP, and identity exposure.
+  idempotent import, generators, TOTP, identity exposure, auth hash/registration
+  keys, v2 blob pull/rebind/cross-vault rejection.
+- `node scripts/test-web-sync.mjs` — 9-stage browser sync client test against an
+  in-process mock of the Vaultwarden API using the real WASM core, including
+  registration, login, push/update, 404 handling, pull into a second session,
+  cross-account rejection, and URL/email validation.
 - Manual browser pass on the production bundle: create, reload, wrong password,
   unlock, add with generated password and TOTP, import (1 added / 2 skipped),
   plaintext export, edit, search, delete, encrypted backup, restore, theme
@@ -106,5 +124,17 @@ origin-bound: a vault created at one origin is invisible at another.
 - Lighthouse on the unlocked vault screen: **100 accessibility, 100 best
   practices, 100 SEO**.
 
-The server-sync and multi-device paths are not implemented yet; this client is
-single-browser.
+## Sync limitations
+
+- Registering creates a new server account from the current vault. There is no
+  "join an existing account on a fresh device" flow yet: another browser cannot
+  recover the account's wrapped identity and KDF parameters from the server.
+- Sync is push/pull, not delta reconciliation. Push refreshes every linked item;
+  pull adds missing items and keeps local copies of existing ids. Deletes do not
+  propagate, and concurrent edits are not surfaced.
+- Browser `fetch` follows CORS. Vaultwarden only allows its configured `DOMAIN`
+  origin, so for the stock server host the web app on the same origin (reverse
+  proxy `/api` and `/identity`) or configure a compatible CORS proxy.
+- The server stores registration keys and opaque v2 blobs. A classic Bitwarden
+  client signing into the same account will not understand those blobs, and
+  Bearwarden refuses to read non-v2 ciphers.

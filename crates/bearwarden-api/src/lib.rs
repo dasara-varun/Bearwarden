@@ -25,17 +25,18 @@
 
 pub mod auth;
 pub mod blob;
+#[cfg(feature = "client")]
 pub mod client;
+pub mod models;
 
 pub use auth::{DEFAULT_KDF_ITERATIONS, master_key, master_password_hash, normalize_email};
-pub use blob::{CipherBlob, is_v2_blob};
-pub use client::{
-    CLIENT_VERSION, Client, LoginTokens, Prelogin, Profile, RegistrationKeys, RemoteCipher,
-    SyncResponse,
-};
+pub use blob::{CipherBlob, RegistrationKeys, is_v2_blob};
+#[cfg(feature = "client")]
+pub use client::Client;
+pub use models::{CLIENT_VERSION, LoginTokens, Prelogin, Profile, RemoteCipher, SyncResponse};
 
 use bearwarden_core::UnlockedAccount;
-use bearwarden_vault::{Login, Store, StoredItem};
+use bearwarden_vault::{Login, StoredItem};
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
@@ -69,7 +70,8 @@ pub struct RemoteLogin {
 ///
 /// This is a first-sync helper: it always creates new ciphers. Conflict-aware
 /// reconciliation belongs to the sync engine.
-pub fn push_all(client: &Client, store: &Store) -> Result<Vec<(String, String)>> {
+#[cfg(feature = "client")]
+pub fn push_all(client: &Client, store: &bearwarden_vault::Store) -> Result<Vec<(String, String)>> {
     let mut pushed = Vec::with_capacity(store.items.len());
     for item in &store.items {
         let server_id = client.create_blob(&CipherBlob::new(item))?;

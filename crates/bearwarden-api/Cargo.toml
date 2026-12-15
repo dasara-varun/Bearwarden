@@ -7,6 +7,10 @@ license.workspace = true
 repository.workspace = true
 description = "Vaultwarden-compatible sync client and v2 blob compatibility layer"
 
+[features]
+default = ["client"]
+client = ["dep:ureq", "dep:uuid"]
+
 [dependencies]
 bearwarden-core.workspace = true
 bearwarden-vault.workspace = true
@@ -17,5 +21,5 @@ zeroize.workspace = true
 base64.workspace = true
 sha2.workspace = true
 hmac.workspace = true
-ureq = { version = "3", features = ["json"] }
-uuid = { version = "1", features = ["v4"] }
+ureq = { version = "3", features = ["json"], optional = true }
+uuid = { version = "1", features = ["v4"], optional = true }

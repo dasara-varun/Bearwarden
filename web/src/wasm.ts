@@ -6,6 +6,7 @@
 
 import init, * as core from "./wasm/bearwarden_wasm.js";
 import wasmUrl from "./wasm/bearwarden_wasm_bg.wasm?url";
+import type { PullReport, RegistrationKeys } from "./sync";
 
 export type Session = core.Session;
 
@@ -90,4 +91,14 @@ export function generatePassphrase(words: number): string {
 	return core.generatePassphrase(words);
 }
 
-export { core };
+/** Bitwarden-compatible server auth hash (never used for vault encryption). */
+export function authHash(password: string, email: string, iterations: number): string {
+	return core.authHash(password, email, iterations);
+}
+
+/** Opaque keys a server stores for a newly registered account. */
+export function registrationKeys(storeJson: string): RegistrationKeys {
+	return JSON.parse(core.registrationKeys(storeJson)) as RegistrationKeys;
+}
+
+export type { PullReport };

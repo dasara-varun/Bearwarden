@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (c) Bearwarden Contributors
 
-// Vault persistence. Only ciphertext ever reaches storage. IndexedDB is used
-// when available; localStorage is a fallback for locked-down browsers.
+// Vault and sync-state persistence. Only ciphertext ever reaches vault storage;
+// the sync record contains just a server URL, an email, and item id mappings.
+// IndexedDB is used when available; localStorage is a fallback.
+
+import type { SyncState } from "./sync";
 
 const DB_NAME = "bearwarden";
 const DB_VERSION = 1;
 const STORE = "kv";
 const VAULT_KEY = "vault";
+const SYNC_KEY = "sync";
 const THEME_KEY = "bearwarden.theme";
 
 export type Theme = "system" | "light" | "dark";
@@ -104,6 +108,58 @@ export async function deleteVault(): Promise<void> {
 		}
 	}
 	localStorage.removeItem(VAULT_KEY);
+	await deleteSyncState();
+}
+
+export async function loadSyncState(): Promise<SyncState | null> {
+	let raw: string | null = null;
+	if (hasIndexedDb()) {
+		try {
+			raw = await idbGet(SYNC_KEY);
+		} catch {
+			raw = localStorage.getItem(SYNC_KEY);
+		}
+	} else {
+		raw = localStorage.getItem(SYNC_KEY);
+	}
+	if (!raw) return null;
+	try {
+		const value = JSON.parse(raw) as Partial<SyncState>;
+		if (typeof value.server !== "string" || typeof value.email !== "string") return null;
+		const items: Record<string, string> = {};
+		if (value.items && typeof value.items === "object") {
+			for (const [localId, serverId] of Object.entries(value.items)) {
+				if (typeof serverId === "string") items[localId] = serverId;
+			}
+		}
+		return { server: value.server, email: value.email, items };
+	} catch {
+		return null;
+	}
+}
+
+export async function saveSyncState(state: SyncState): Promise<void> {
+	const raw = JSON.stringify(state);
+	if (!hasIndexedDb()) {
+		localStorage.setItem(SYNC_KEY, raw);
+		return;
+	}
+	try {
+		await idbSet(SYNC_KEY, raw);
+	} catch {
+		localStorage.setItem(SYNC_KEY, raw);
+	}
+}
+
+export async function deleteSyncState(): Promise<void> {
+	if (hasIndexedDb()) {
+		try {
+			await idbDelete(SYNC_KEY);
+		} catch {
+			// fall through to localStorage cleanup
+		}
+	}
+	localStorage.removeItem(SYNC_KEY);
 }
 
 export function loadTheme(): Theme {

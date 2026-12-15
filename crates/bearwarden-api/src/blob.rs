@@ -9,8 +9,10 @@
 //! client-side item id and kind used for AAD, travels as one string, and the
 //! server never sees a login field.
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as B64;
 use bearwarden_core::{ItemContext, ItemEnvelope, UnlockedAccount};
-use bearwarden_vault::{Login, StoredItem};
+use bearwarden_vault::{Login, Store, StoredItem};
 use serde::{Deserialize, Serialize};
 
 use crate::{Error, Result};
@@ -82,6 +84,29 @@ impl CipherBlob {
             item_type: &self.kind,
         };
         Ok(account.decrypt_json::<Login>(&context, &self.envelope)?)
+    }
+}
+
+/// Keys a new account publishes to the server. They are opaque to Vaultwarden:
+/// the public hybrid identity bundle and the encrypted identity key.
+#[derive(Clone, Debug)]
+pub struct RegistrationKeys {
+    pub public_key: String,
+    pub wrapped_private_key: String,
+    /// A CipherString-shaped value for the legacy `key` field.
+    pub key: String,
+}
+
+impl RegistrationKeys {
+    pub fn from_store(store: &Store) -> Result<Self> {
+        let public = serde_json::to_vec(&store.account.identity)?;
+        let wrapped = serde_json::to_vec(&store.account.wrapped_identity)?;
+        let sealed = &store.account.wrapped_account_key;
+        Ok(Self {
+            public_key: B64.encode(public),
+            wrapped_private_key: B64.encode(wrapped),
+            key: format!("2.{}|{}|", sealed.nonce, sealed.ciphertext),
+        })
     }
 }
 

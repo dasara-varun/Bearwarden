@@ -9,106 +9,17 @@
 
 use std::time::Duration;
 
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD as B64;
-use bearwarden_vault::Store;
-use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::auth::{DEFAULT_KDF_ITERATIONS, master_password_hash, normalize_email};
-use crate::blob::CipherBlob;
+use crate::blob::{CipherBlob, RegistrationKeys};
+use crate::models::{CLIENT_VERSION, LoginTokens, Prelogin, SyncResponse};
 use crate::{Error, Result};
 
-/// Advertised to servers that require a client version header.
-pub const CLIENT_VERSION: &str = "2026.12.0";
 const CLIENT_NAME: &str = "Bearwarden CLI";
 const USER_AGENT: &str = concat!("Bearwarden/", env!("CARGO_PKG_VERSION"));
-
-/// Keys a new account publishes to the server. They are opaque to Vaultwarden:
-/// the public hybrid identity bundle and the encrypted identity key.
-#[derive(Clone, Debug)]
-pub struct RegistrationKeys {
-    pub public_key: String,
-    pub wrapped_private_key: String,
-    /// A CipherString-shaped value for the legacy `key` field.
-    pub key: String,
-}
-
-impl RegistrationKeys {
-    pub fn from_store(store: &Store) -> Result<Self> {
-        let public = serde_json::to_vec(&store.account.identity)?;
-        let wrapped = serde_json::to_vec(&store.account.wrapped_identity)?;
-        let sealed = &store.account.wrapped_account_key;
-        Ok(Self {
-            public_key: B64.encode(public),
-            wrapped_private_key: B64.encode(wrapped),
-            key: format!("2.{}|{}|", sealed.nonce, sealed.ciphertext),
-        })
-    }
-}
-
-/// Result of `POST /identity/accounts/prelogin`.
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Prelogin {
-    #[serde(default)]
-    pub kdf: u8,
-    #[serde(default = "default_iterations", alias = "KdfIterations")]
-    pub kdf_iterations: u32,
-}
-
-fn default_iterations() -> u32 {
-    DEFAULT_KDF_ITERATIONS
-}
-
-/// Tokens and profile hints returned by a successful password login.
-#[derive(Clone, Debug, Deserialize)]
-pub struct LoginTokens {
-    #[serde(alias = "AccessToken", alias = "accessToken")]
-    pub access_token: String,
-    #[serde(default, alias = "RefreshToken", alias = "refreshToken")]
-    pub refresh_token: Option<String>,
-    #[serde(default, rename = "Kdf", alias = "kdf")]
-    pub kdf: Option<u8>,
-    #[serde(default, rename = "KdfIterations", alias = "kdfIterations")]
-    pub kdf_iterations: Option<u32>,
-    #[serde(default, rename = "Key", alias = "key")]
-    pub key: Option<String>,
-}
-
-/// One cipher as returned by `/api/sync`.
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RemoteCipher {
-    pub id: String,
-    pub r#type: i32,
-    #[serde(default)]
-    pub data: Option<String>,
-    #[serde(default)]
-    pub name: Option<String>,
-    #[serde(default)]
-    pub deleted_date: Option<String>,
-}
-
-/// The parts of `/api/sync` Bearwarden uses.
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SyncResponse {
-    pub profile: Profile,
-    #[serde(default)]
-    pub ciphers: Vec<RemoteCipher>,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Profile {
-    pub id: String,
-    pub email: String,
-    #[serde(default)]
-    pub name: Option<String>,
-}
 
 /// A blocking Vaultwarden client holding one bearer token.
 pub struct Client {

@@ -227,6 +227,7 @@ dependencies = [
 name = "bearwarden-wasm"
 version = "0.1.0"
 dependencies = [
+ "bearwarden-api",
  "bearwarden-core",
  "bearwarden-vault",
  "console_error_panic_hook",

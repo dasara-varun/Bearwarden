@@ -3,6 +3,8 @@
 
 import { useState, type ChangeEvent } from "react";
 import { Dialog, Spinner, type ToastTone } from "./components";
+import { SyncPanel } from "./SyncPanel";
+import type { PullReport, SyncState } from "./sync";
 import { Icon } from "./icons";
 import { cx, downloadFile, todayStamp } from "./lib";
 import type { Theme } from "./storage";
@@ -18,6 +20,11 @@ export function Settings({
 	onExport,
 	onExportVault,
 	onImport,
+	sync,
+	onSyncRegister,
+	onSyncPush,
+	onSyncPull,
+	onSyncDisconnect,
 	onClose,
 	notify,
 }: {
@@ -29,6 +36,11 @@ export function Settings({
 	onExport: (format: ExportFormat) => Promise<string>;
 	onExportVault: () => Promise<string>;
 	onImport: (text: string, format: string, skipExisting: boolean) => Promise<ImportReport>;
+	sync: SyncState | null;
+	onSyncRegister: (server: string, email: string, password: string) => Promise<string>;
+	onSyncPush: (password: string) => Promise<{ created: number; updated: number }>;
+	onSyncPull: (password: string) => Promise<PullReport>;
+	onSyncDisconnect: () => Promise<void>;
 	onClose: () => void;
 	notify: (message: string, tone?: ToastTone) => void;
 }) {
@@ -184,6 +196,18 @@ export function Settings({
 				</section>
 
 				<section className="settings-section">
+					<h3>Server sync</h3>
+					<SyncPanel
+						sync={sync}
+						onRegister={onSyncRegister}
+						onPush={onSyncPush}
+						onPull={onSyncPull}
+						onDisconnect={onSyncDisconnect}
+						notify={notify}
+					/>
+				</section>
+
+				<section className="settings-section">
 					<h3>Import</h3>
 					<p className="settings-lead">
 						Bitwarden JSON and CSV, 1Password CSV, LastPass CSV, and Bearwarden exports.
@@ -290,8 +314,8 @@ export function Settings({
 					<h3>About</h3>
 					<p className="settings-lead">
 						Bearwarden {coreVersion()} · vault format v{meta?.format ?? 2} · AGPL-3.0-only.
-						This build stores your encrypted vault in this browser; server sync is not connected
-						yet.
+						This build stores your encrypted vault in this browser and can optionally sync opaque
+						v2 envelopes with a Vaultwarden server.
 					</p>
 					<a
 						className="btn btn-quiet btn-small"
