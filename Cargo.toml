@@ -5,6 +5,7 @@ members = [
     "crates/bearwarden-cli",
     "crates/bearwarden-vault",
     "crates/bearwarden-wasm",
+    "crates/bearwarden-api",
 ]
 
 [workspace.package]

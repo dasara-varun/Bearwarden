@@ -287,6 +287,86 @@ impl Store {
         }
     }
 
+    /// Insert an already-encrypted item, for example one fetched from a server.
+    ///
+    /// The envelope must decrypt under the current account and owner, so a
+    /// server cannot inject an item bound to another vault or item id.
+    pub fn insert_item(&mut self, account: &UnlockedAccount, item: StoredItem) -> Result<()> {
+        if self.items.iter().any(|existing| existing.id == item.id) {
+            return Err(VaultError::DuplicateId(item.id));
+        }
+        let ctx = ItemContext {
+            owner_id: &self.owner_id,
+            item_id: &item.id,
+            item_type: &item.kind,
+        };
+        account.decrypt_json::<serde_json::Value>(&ctx, &item.envelope)?;
+        self.items.push(item);
+        Ok(())
+    }
+
+    /// Replace the item with the same id, verifying the new envelope first.
+    pub fn upsert_item(&mut self, account: &UnlockedAccount, item: StoredItem) -> Result<bool> {
+        let ctx = ItemContext {
+            owner_id: &self.owner_id,
+            item_id: &item.id,
+            item_type: &item.kind,
+        };
+        account.decrypt_json::<serde_json::Value>(&ctx, &item.envelope)?;
+        match self
+            .items
+            .iter()
+            .position(|existing| existing.id == item.id)
+        {
+            Some(index) => {
+                self.items[index] = item;
+                Ok(false)
+            }
+            None => {
+                self.items.push(item);
+                Ok(true)
+            }
+        }
+    }
+
+    /// Change the owner id and re-encrypt every item so its AAD matches.
+    ///
+    /// A server assigns the owner id at registration. Re-binding before the
+    /// first sync keeps every envelope bound to the server-side profile id,
+    /// which is the value later syncs use to verify item ownership.
+    pub fn rebind_owner(&mut self, account: &UnlockedAccount, new_owner_id: &str) -> Result<()> {
+        let new_owner_id = new_owner_id.trim();
+        if new_owner_id.is_empty() {
+            return Err(VaultError::InvalidDocument("owner id is empty"));
+        }
+        if new_owner_id == self.owner_id {
+            return Ok(());
+        }
+        let old_owner_id = self.owner_id.clone();
+        let mut rebound = Vec::with_capacity(self.items.len());
+        for item in &self.items {
+            let old_ctx = ItemContext {
+                owner_id: &old_owner_id,
+                item_id: &item.id,
+                item_type: &item.kind,
+            };
+            let value = account.decrypt_json::<serde_json::Value>(&old_ctx, &item.envelope)?;
+            let new_ctx = ItemContext {
+                owner_id: new_owner_id,
+                item_id: &item.id,
+                item_type: &item.kind,
+            };
+            rebound.push(StoredItem {
+                id: item.id.clone(),
+                kind: item.kind.clone(),
+                envelope: account.encrypt_json(&new_ctx, &value)?,
+            });
+        }
+        self.owner_id = new_owner_id.to_owned();
+        self.items = rebound;
+        Ok(())
+    }
+
     /// Export the public hybrid identity bundle.
     pub fn identity_json(&self) -> Result<String> {
         Ok(serde_json::to_string_pretty(&self.account.identity)?)
@@ -476,6 +556,52 @@ mod tests {
             Store::from_json(&json),
             Err(VaultError::UnsupportedVersion(9))
         ));
+    }
+
+    #[test]
+    fn rebind_owner_reencrypts_every_item() {
+        let (mut store, account) = vault();
+        let id = store
+            .add_login(
+                &account,
+                Login {
+                    name: "Mail".into(),
+                    password: "hunter2".into(),
+                    ..Login::default()
+                },
+            )
+            .unwrap();
+        let old_envelope = store.items[0].envelope.clone();
+
+        store.rebind_owner(&account, "server-owner-id").unwrap();
+        assert_eq!(store.owner_id, "server-owner-id");
+        assert_ne!(store.items[0].envelope, old_envelope);
+        assert_eq!(store.login(&account, &id).unwrap().password, "hunter2");
+
+        // The old owner context no longer authenticates the new envelope.
+        store.owner_id = "local-owner-id".to_owned();
+        assert!(store.login(&account, &id).is_err());
+    }
+
+    #[test]
+    fn insert_and_upsert_verify_the_envelope() {
+        let (mut store, account) = vault();
+        let id = store.add_login(&account, Login::new("Mail")).unwrap();
+        let item = store.items[0].clone();
+
+        let (mut other, other_account) = vault();
+        // The envelope is bound to the first vault's owner id.
+        assert!(other.insert_item(&other_account, item.clone()).is_err());
+
+        store.items.clear();
+        store.insert_item(&account, item.clone()).unwrap();
+        assert!(matches!(
+            store.insert_item(&account, item.clone()),
+            Err(VaultError::DuplicateId(_))
+        ));
+        assert!(!store.upsert_item(&account, item).unwrap());
+        assert!(store.upsert_item(&account, store.items[0].clone()).is_ok());
+        assert_eq!(store.login(&account, &id).unwrap().name, "Mail");
     }
 
     #[test]

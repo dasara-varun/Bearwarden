@@ -1,0 +1,6 @@
+# Pinned Vaultwarden upstream for Bearwarden's server component.
+# Format: key=value. See server/README.md and scripts/build-server.sh.
+repo=https://github.com/dani-garcia/vaultwarden.git
+commit=37b3da1b2c76fc2ff3dbe6b56cc776b51e408f77
+ref=main
+notes=Pinned after verifying v2 ciphers.data blob storage and CLI sync against the release binary.

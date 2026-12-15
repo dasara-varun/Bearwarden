@@ -28,11 +28,12 @@ We say that plainly instead of claiming “Kyber encrypts your vault.” The vau
 - Hybrid identity keys: X25519 + ML-KEM-768 (FIPS 203) and Ed25519 + ML-DSA-65 (FIPS 204), with dual signatures on the public bundle.
 - Hybrid key wrapping for sharing: an org/user key can be wrapped to another identity’s hybrid public key.
 - Versioned v2 envelopes that fit inside Vaultwarden’s existing opaque `ciphers.data` field.
-- A local CLI: `init`, `status`, `add`, `list`, `get`, `update`, `remove`, `generate`, `totp`, `identity`, `import`, `export`.
+- A local CLI: `init`, `status`, `add`, `list`, `get`, `update`, `remove`, `generate`, `totp`, `identity`, `import`, `export`, plus server sync via `register`, `push`, `pull`, and `server`.
+- `bearwarden-api`: Bitwarden-compatible auth, opaque v2 cipher blobs stored in `ciphers.data`, and a blocking sync client for unmodified Vaultwarden. Verified end-to-end against a live Vaultwarden by `scripts/compat-vaultwarden.sh`.
 - A shared `bearwarden-vault` crate used by the CLI, the WASM bindings, and the web app: encrypted `vault.json`, login CRUD, health counts, and import/export for Bitwarden JSON/CSV, 1Password/LastPass/Chrome CSV, and Bearwarden exports.
 - TOTP (RFC 6238) with `otpauth://` parsing, SHA-1/SHA-256/SHA-512, 6–8 digits, and 30/60-second periods. Codes are computed on the client.
 - A browser client (`web/`) compiled from the same Rust core through WebAssembly: create/unlock, search, add/edit/delete, password and passphrase generator, live TOTP countdown, import/export, encrypted backup and restore, light/dark/system themes, and auto-lock.
-- **74 Rust tests** (36 core, 23 vault, 15 end-to-end CLI) plus a 13-check Node smoke test of the WASM API. The web build is typechecked and passes Lighthouse 100/100/100 (accessibility, best practices, SEO).
+- **85 Rust tests** (36 core, 25 vault, 15 end-to-end CLI, 9 API) plus a live Vaultwarden sync test, a doctest, and a 13-check Node smoke test of the WASM API. The web build is typechecked and passes Lighthouse 100/100/100 (accessibility, best practices, SEO).
 
 ## Quickstart (web client)
 
@@ -62,6 +63,19 @@ cargo build --release -p bearwarden-cli
 
 Run the whole test suite with `cargo test --workspace`.
 
+### Sync with a Vaultwarden server
+
+The server stays unmodified; Bearwarden stores each item as an opaque v2 blob in `ciphers.data` and authenticates with Bitwarden's PBKDF2 scheme while keeping its own Argon2id vault KDF.
+
+```bash
+./target/release/bearwarden register --server http://127.0.0.1:8080 --email you@example.com
+./target/release/bearwarden push      # upload new and changed items
+./target/release/bearwarden pull      # download and decrypt items on another device
+./target/release/bearwarden server    # show remote profile and blob counts
+```
+
+To test against a running Vaultwarden (signups enabled), run `./scripts/compat-vaultwarden.sh http://127.0.0.1:8080`. See [`docs/sync.md`](docs/sync.md) for the protocol, security notes, and current limits, and [`server/README.md`](server/README.md) for the pinned upstream and patch policy.
+
 The vault file lives in `~/.config/bearwarden/vault.json` (0600, inside a 0700 directory). Override it with `--home` or `BEARWARDEN_HOME`.
 
 For automation:
@@ -78,15 +92,18 @@ bearwarden/
 │   ├── bearwarden-core/   # crypto, envelopes, key hierarchy, TOTP, generators (no I/O)
 │   ├── bearwarden-vault/  # shared encrypted store, import/export
 │   ├── bearwarden-wasm/   # wasm-bindgen API used by the web client
-│   └── bearwarden-cli/    # local CLI client
+│   ├── bearwarden-api/    # Vaultwarden sync client and v2 blob layer
+│   └── bearwarden-cli/    # CLI client, local and synced
 ├── web/                   # React + Vite browser client (AGPL-3.0)
-├── docs/                  # v2 spec, threat model, web client, ADRs
+├── server/                # pinned Vaultwarden upstream and patch queue
+├── docs/                  # v2 spec, threat model, web client, sync, ADRs
 ├── deploy/                # Caddy hybrid TLS, verification, Compose/Helm (in progress)
 ├── design/                # design tokens and UI assets
+├── scripts/               # dev gate, WASM build, server build, compatibility test
 └── .github/workflows/     # CI
 ```
 
-The server fork will live under `server/` and reuse the upstream Vaultwarden tree with small, isolated patches (key metadata, entitlements, quotas). The core never depends on the server; it compiles to WASM, native, and UniFFI.
+The server component under `server/` pins the upstream Vaultwarden commit and applies a numbered patch queue (currently empty). The core never depends on the server; it compiles to WASM, native, and UniFFI.
 
 ## Security model
 
@@ -106,8 +123,8 @@ See [`docs/spec-v2.md`](docs/spec-v2.md) and [`docs/threat-model.md`](docs/threa
 |---|---|
 | P0 (done) | Vaultwarden baseline, feasibility review, crypto design |
 | P1 (done) | v2 spec, core crypto, CLI, CI, hybrid TLS |
-| P2 (in progress) | Web SPA + classic-compatible mode, import/export, design system |
-| P3 | Hybrid vault migration, teams, org-key envelopes, audit log |
+| P2 (done) | Web SPA, import/export, design system, encrypted backup |
+| P3 (in progress) | Vaultwarden sync client, classic-compatible blob layer, compatibility harness; next: migration, teams, org keys, audit log |
 | P4 | Managed cloud, entitlements, storage, self-host installer, extension |
 | P5 | Desktop and mobile clients, autofill, biometrics |
 | P6 | External audit, bug bounty, beta, launch |
@@ -122,10 +139,10 @@ The real client in `web/` implements that design against the Rust core. It store
 
 ## Current limitations
 
-- The CLI and web client are local-only. There is no sync server integration, browser extension, or mobile app yet.
+- The CLI can register, push, and pull against unmodified Vaultwarden, but sync is one-way push/pull without conflict resolution or delete propagation. The web client is still local-only, and there is no browser extension or mobile app yet.
 - The hosted service, billing, and control plane are designed but not built.
 - Sharing, organization keys, attachments, and recovery kits are specified but not implemented. Import/export is implemented for logins.
-- Classic Bitwarden compatibility is a design requirement; the envelope format fits `ciphers.data`, but the server side is not wired up.
+- Classic Bitwarden clients can still use a classic account on the same server, but Bearwarden does not migrate or read legacy ciphers from another client yet.
 - Web storage is per-browser: clearing site data without a backup loses the encrypted vault, and auto-lock is a timeout, not a secure enclave.
 - The cryptography has not been independently audited. Do not store real credentials.
 

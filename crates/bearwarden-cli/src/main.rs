@@ -11,6 +11,8 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use zeroize::Zeroizing;
 
+mod sync;
+
 #[derive(Parser, Debug)]
 #[command(
     name = "bearwarden",
@@ -103,6 +105,21 @@ enum Command {
         #[arg(long)]
         skip_existing: bool,
     },
+    /// Create an account on a Vaultwarden server and upload local items.
+    Register {
+        /// Server base URL, for example https://vault.example.com.
+        #[arg(long)]
+        server: String,
+        /// Account email.
+        #[arg(long)]
+        email: String,
+    },
+    /// Upload new and changed items to the server.
+    Push,
+    /// Download items from the server into the local vault.
+    Pull,
+    /// Show the server profile and remote item counts.
+    Server,
     /// Export logins as plaintext for migration. Requires --yes.
     Export {
         /// File to write, or `-` for stdout.
@@ -158,6 +175,10 @@ fn run() -> Result<()> {
             format,
             skip_existing,
         } => cmd_import(&settings, &file, format.as_deref(), skip_existing),
+        Command::Register { server, email } => sync::cmd_register(&settings, &server, &email),
+        Command::Push => sync::cmd_push(&settings),
+        Command::Pull => sync::cmd_pull(&settings),
+        Command::Server => sync::cmd_status(&settings),
         Command::Export {
             file,
             format,
