@@ -69,13 +69,15 @@ trap 'rm -rf "$tmp"' EXIT
 ./deploy/install.sh --dry-run --domain vault.test.example --email ops@test.example --dir "$tmp/dry" >/dev/null
 [ ! -e "$tmp/dry" ] || fail "--dry-run created files"
 ./deploy/install.sh --no-start --domain vault.test.example --email ops@test.example --dir "$tmp/installed" >/dev/null
-for f in docker-compose.yml Caddyfile Dockerfile .env backup/backup.sh backup/restore.sh; do
+for f in docker-compose.yml Caddyfile Dockerfile Dockerfile.web .env source/deploy/compose/Dockerfile.web source/Cargo.toml source/web/package.json backup/backup.sh backup/restore.sh; do
 	[ -f "$tmp/installed/$f" ] || fail "installer did not write $f"
 done
 [ "$(stat -c '%a' "$tmp/installed/.env")" = "600" ] || fail "installer .env mode is not 600"
 [ "$(stat -c '%a' "$tmp/installed/data")" = "700" ] || fail "installer data dir mode is not 700"
 grep -q '^BEARWARDEN_DOMAIN=vault.test.example$' "$tmp/installed/.env" || fail ".env missing domain"
 grep -q '^ADMIN_TOKEN=.\{32,\}$' "$tmp/installed/.env" || fail ".env missing generated admin token"
+grep -q '^BEARWARDEN_WEB_CONTEXT=\./source$' "$tmp/installed/.env" || fail ".env missing web build context"
+[ ! -e "$tmp/installed/source/web/node_modules" ] || fail "installer copied web/node_modules into the build context"
 if ./deploy/install.sh --no-start --domain vault.test.example --dir "$tmp/installed" >/dev/null 2>&1; then
 	fail "installer overwrote an existing installation"
 fi
@@ -83,6 +85,15 @@ if ./deploy/install.sh --dry-run --domain 'bad domain' --dir "$tmp/bad" >/dev/nu
 	fail "installer accepted an invalid domain"
 fi
 rm -rf "$tmp/dry" "$tmp/installed"
+
+if command -v caddy >/dev/null 2>&1; then
+	note "caddy validate"
+	BEARWARDEN_DOMAIN=vault.example.com ACME_EMAIL='' caddy validate \
+		--config deploy/compose/Caddyfile --adapter caddyfile >/dev/null 2>&1 || fail "Caddyfile is invalid"
+else
+	note "caddy validate"
+	skip "caddy not installed"
+fi
 
 if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
 	note "docker compose config"
@@ -95,7 +106,7 @@ fi
 
 if command -v hadolint >/dev/null 2>&1; then
 	note "hadolint"
-	hadolint deploy/compose/Dockerfile
+	hadolint deploy/compose/Dockerfile deploy/compose/Dockerfile.web
 else
 	note "hadolint"
 	skip "hadolint not installed"

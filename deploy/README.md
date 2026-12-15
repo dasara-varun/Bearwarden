@@ -6,9 +6,11 @@ the Docker Compose stack, a Helm chart, backup/restore scripts, and the Caddy
 hybrid-TLS configuration.
 
 ```text
-Internet ──TLS 1.3 (X25519MLKEM768)──▶ Caddy :443 ──▶ Bearwarden server :8080
-                                                        │  (pinned Vaultwarden,
-                                                        └──▶ /data/db.sqlite3    non-root, read-only rootfs)
+Internet ──TLS 1.3 (X25519MLKEM768)──▶ Caddy :443 ──┬──▶ /srv/web (React + WASM browser vault)
+                                                    └──▶ Bearwarden server :8080
+                                                           (pinned Vaultwarden, non-root,
+                                                            read-only rootfs)
+                                                              └──▶ /data/db.sqlite3
 ```
 
 Clients send only opaque v2 envelopes; the server stores each item as a blob in
@@ -35,13 +37,18 @@ curl -fsSL https://raw.githubusercontent.com/bearwarden/bearwarden/main/deploy/i
 ```
 
 The installer writes to `/opt/bearwarden` by default (`--dir` to change):
-`docker-compose.yml`, `Caddyfile`, `Dockerfile`, hardened `backup/` scripts, and
-a `0600` `.env` containing a generated admin token and the host uid/gid that
-owns `data/`. It then builds the server image from the pinned upstream commit
-and starts the stack. The first build compiles Vaultwarden and takes several
-minutes.
+`docker-compose.yml`, `Caddyfile`, server and web `Dockerfile`s, a staged copy
+of the web build context in `source/`, hardened `backup/` scripts, and a `0600`
+`.env` containing a generated admin token, the host uid/gid that owns `data/`,
+and `BEARWARDEN_WEB_CONTEXT=./source`. It then builds the server image from the
+pinned upstream commit and the edge image that compiles the browser client with
+WASM, and starts the stack. The first build compiles Vaultwarden and the web
+client and takes several minutes.
 
-After DNS propagates, create an account with the CLI and push a vault:
+After DNS propagates, open `https://<domain>` to create a local vault in the
+browser. Settings → Server sync creates the server account on the same origin
+and uploads the vault as opaque v2 blobs; tokens are never stored. CLI users can
+instead run:
 
 ```bash
 bearwarden register --server https://vault.example.com --email you@example.com
@@ -53,12 +60,17 @@ When your accounts exist, close signups in `/opt/bearwarden/.env`
 The admin panel is at `https://<domain>/admin`; its token is `ADMIN_TOKEN` in
 `.env`.
 
+To update the web client later, replace `/opt/bearwarden/source` with a fresh
+source copy (or re-run the installer against a new directory and copy the
+`source/` tree) and run `docker compose build caddy && docker compose up -d`.
+
 ### Manual Compose
 
 ```bash
 cd deploy/compose
 cp .env.example .env
 # edit .env: domain, ACME email, admin token (openssl rand -base64 48), uid/gid
+# leave BEARWARDEN_WEB_CONTEXT unset so the default ../.. uses the repo root
 mkdir -p data && chmod 700 data && chown "$(id -u):$(id -g)" data
 docker compose up -d --build
 ```
@@ -67,6 +79,13 @@ What the stack does by default:
 
 - Only Caddy publishes ports (80/443 TCP and 443 UDP). The server is reachable
   only on the internal Compose network.
+- Caddy serves the built browser client from `/srv/web` with a strict CSP and
+  reverse-proxies `/api/*`, `/identity/*`, `/admin*`, `/alive`, `/events*`,
+  `/notifications*`, icons/images, sends, attachments, and WebFinger to the
+  server, so the SPA and API share one origin and browser sync needs no CORS
+  changes. The web image builds WASM from the same Rust core and Vite bundle;
+  `BEARWARDEN_WEB_CONTEXT` (default `../..` for direct Compose from
+  `deploy/compose`) selects its build context.
 - The server image is built from the pinned upstream commit
   (`server/upstream.lock`) with no web-vault assets (`WEB_VAULT_ENABLED=false`),
   runs as non-root uid/gid 1000 (or `BEARWARDEN_UID/GID`), drops all Linux
@@ -247,14 +266,14 @@ schema validation when those tools are installed. CI runs the full set.
 | Path | Purpose |
 |---|---|
 | `install.sh` | One-command single-node installer |
-| `compose/` | Hardened Compose stack, server Dockerfile, Caddyfile, `.env.example` |
+| `compose/` | Hardened Compose stack, server and web/edge Dockerfiles, Caddyfile, `.env.example` |
 | `helm/bearwarden/` | Kubernetes chart (Deployment, Service, PVC, Secret, Ingress, NetworkPolicy, PDB, optional backup CronJob) |
 | `backup/backup.sh`, `backup/restore.sh` | Online consistent backup, optional encryption/restic, verified restore |
 | `Caddyfile`, `Caddyfile.local`, `verify-tls.sh` | Standalone Caddy hybrid-TLS examples and negotiation check |
 
 ## Next steps
 
-- Publish signed server images and Helm chart repository from CI.
+- Publish signed server and web images plus a Helm chart repository from CI; add a web-serving option to the Helm chart (it currently deploys the API server only).
 - Add hosted control-plane/auth service, per-tenant cell provisioning, and S3
   attachment storage once the organization and sharing model lands.
 - Add automated offsite restore drills and PostgreSQL integration tests.

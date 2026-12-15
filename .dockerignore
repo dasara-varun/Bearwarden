@@ -1,0 +1,9 @@
+.git
+**/node_modules
+target
+**/target
+web/dist
+web/src/wasm
+web/.vite
+*.log
+data

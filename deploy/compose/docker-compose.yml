@@ -1,10 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright (c) Bearwarden Contributors
 #
-# Hardened single-node Bearwarden stack: Caddy (hybrid TLS) in front of the
-# pinned Vaultwarden server. Only Caddy publishes ports; the server runs as
-# non-root with a read-only root filesystem.
+# Hardened single-node Bearwarden stack: a Caddy edge with the browser client
+# (built from this repo) and hybrid TLS in front of the pinned Vaultwarden
+# server. Only Caddy publishes ports; the server runs as non-root with a
+# read-only root filesystem.
 #
+# From a checkout, run this file from deploy/compose with the default
+# BEARWARDEN_WEB_CONTEXT=../.., or let deploy/install.sh copy the build context
+# and write .env for you:
 #   cp .env.example .env && edit .env
 #   docker compose up -d --build
 name: bearwarden
@@ -60,7 +64,10 @@ services:
     mem_limit: 512m
 
   caddy:
-    image: caddy:2.10.2-alpine
+    build:
+      context: ${BEARWARDEN_WEB_CONTEXT:-../..}
+      dockerfile: deploy/compose/Dockerfile.web
+    image: bearwarden/web:0.1.0
     restart: unless-stopped
     cap_drop:
       - ALL

@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (c) Bearwarden Contributors
+#
+# Edge image for Bearwarden: builds the browser client from this repository and
+# serves it from Caddy 2.10 alongside a same-origin reverse proxy to the server.
+# The browser client's WASM is built from the same Rust core source, then Vite
+# emits the static bundle. Only the static files are copied into the runtime.
+
+# syntax=docker/dockerfile:1
+
+FROM rust:1.100.0-slim-trixie AS wasm
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+# hadolint ignore=DL3008
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        build-essential \
+        ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN rustup target add wasm32-unknown-unknown \
+    && cargo install wasm-bindgen-cli --version 0.2.130 --locked
+
+WORKDIR /src
+
+COPY .cargo ./.cargo
+COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
+COPY crates ./crates
+COPY scripts/build-wasm.sh ./scripts/build-wasm.sh
+RUN ./scripts/build-wasm.sh
+
+FROM node:22-bookworm-slim AS web
+
+WORKDIR /src/web
+
+COPY web/package.json web/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+
+COPY web/ ./
+COPY --from=wasm /src/web/src/wasm ./src/wasm
+RUN npm run typecheck && ./node_modules/.bin/vite build
+
+FROM caddy:2.10.2-alpine AS runtime
+
+COPY --from=web /src/web/dist /srv/web

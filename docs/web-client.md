@@ -98,8 +98,11 @@ the vault also deletes the sync mapping.
   computing base while unlocked.
 - A cross-site scripting bug, a malicious extension, or another script in the
   same origin could read an unlocked vault. Hosting must serve a strict CSP and
-  no third-party scripts. `web/` renders text through React, validates link
-  protocols, and never injects HTML.
+  no third-party scripts. The bundled `deploy/compose/Caddyfile` sends
+  `script-src 'self' 'wasm-unsafe-eval'` and `connect-src 'self'`; the theme
+  bootstrap lives in `public/theme-init.js` so the HTML has no inline script.
+  `web/` renders text through React, validates link protocols, and never injects
+  HTML.
 - Clipboard clearing is best-effort: the app re-reads the clipboard after 30
   seconds and clears it only if the copied value is unchanged.
 - Auto-lock resets on activity; it is not a defense against a compromised OS.

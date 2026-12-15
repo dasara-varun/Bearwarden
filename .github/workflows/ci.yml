@@ -107,6 +107,7 @@ jobs:
           curl -fsSL https://github.com/hadolint/hadolint/releases/download/v2.12.0/hadolint-Linux-x86_64 -o "$HOME/.local/bin/hadolint"
           chmod +x "$HOME/.local/bin/hadolint"
           curl -fsSL https://github.com/koalaman/shellcheck/releases/download/v0.10.0/shellcheck-v0.10.0.linux.x86_64.tar.xz | tar -xJ -C "$HOME/.local/bin" --strip-components=1 shellcheck-v0.10.0/shellcheck
+          curl -fsSL https://github.com/caddyserver/caddy/releases/download/v2.10.2/caddy_2.10.2_linux_amd64.tar.gz | tar -xz -C "$HOME/.local/bin" caddy
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Validate deployment assets

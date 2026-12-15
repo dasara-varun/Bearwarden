@@ -55,9 +55,12 @@ See [`docs/web-client.md`](docs/web-client.md) for the storage model, keyboard s
 ./deploy/install.sh --domain vault.example.com --email you@example.com
 ```
 
-This builds the pinned upstream Vaultwarden image, puts Caddy with hybrid TLS in
-front, writes hardened Compose/backup scripts to `/opt/bearwarden`, and starts
-the stack. Kubernetes users can install `deploy/helm/bearwarden` instead. See
+This builds the pinned upstream Vaultwarden image and the browser client image,
+puts Caddy with hybrid TLS and the same-origin web app in front, writes hardened
+Compose/backup scripts to `/opt/bearwarden`, and starts the stack. Open
+`https://<domain>` to create a vault in the browser; Settings → Server sync
+connects it to the server on that origin. Kubernetes users can install
+`deploy/helm/bearwarden` (API server only today) instead. See
 [`deploy/README.md`](deploy/README.md) for Compose, Helm, backup/restore, and
 Cloudflare notes, and run `./scripts/validate-deploy.sh` to check the assets.
 
