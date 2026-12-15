@@ -1,0 +1,98 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (c) Bearwarden Contributors
+#
+# Hardened single-node Bearwarden stack: Caddy (hybrid TLS) in front of the
+# pinned Vaultwarden server. Only Caddy publishes ports; the server runs as
+# non-root with a read-only root filesystem.
+#
+#   cp .env.example .env && edit .env
+#   docker compose up -d --build
+name: bearwarden
+
+services:
+  server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        VAULTWARDEN_REPO: https://github.com/dani-garcia/vaultwarden.git
+        VAULTWARDEN_COMMIT: 37b3da1b2c76fc2ff3dbe6b56cc776b51e408f77
+    image: bearwarden/server:0.1.0
+    restart: unless-stopped
+    user: "${BEARWARDEN_UID:-1000}:${BEARWARDEN_GID:-1000}"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    environment:
+      DATA_FOLDER: /data
+      DATABASE_URL: /data/db.sqlite3
+      DOMAIN: https://${BEARWARDEN_DOMAIN:?set BEARWARDEN_DOMAIN in .env}
+      ROCKET_ADDRESS: 0.0.0.0
+      ROCKET_PORT: "8080"
+      ROCKET_PROFILE: release
+      WEB_VAULT_ENABLED: "false"
+      SIGNUPS_ALLOWED: ${SIGNUPS_ALLOWED:-true}
+      INVITATIONS_ALLOWED: "true"
+      SENDS_ALLOWED: "false"
+      SHOW_PASSWORD_HINT: "false"
+      EXTENDED_LOGGING: "true"
+      LOG_FILE: /data/vaultwarden.log
+      IP_HEADER: X-Forwarded-For
+      ADMIN_TOKEN: ${ADMIN_TOKEN:?set ADMIN_TOKEN in .env}
+      TMPDIR: /tmp
+    volumes:
+      - ./data:/data
+    expose:
+      - "8080"
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/alive"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    pids_limit: 256
+    mem_limit: 512m
+
+  caddy:
+    image: caddy:2.10.2-alpine
+    restart: unless-stopped
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+    environment:
+      BEARWARDEN_DOMAIN: ${BEARWARDEN_DOMAIN:?set BEARWARDEN_DOMAIN in .env}
+      ACME_EMAIL: ${ACME_EMAIL:-}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      server:
+        condition: service_healthy
+    networks:
+      - backend
+    pids_limit: 128
+
+networks:
+  backend:
+    driver: bridge
+
+volumes:
+  caddy_data:
+  caddy_config:

@@ -1,0 +1,135 @@
+{{- if not .Values.config.domain -}}
+{{ fail "config.domain is required (for example https://vault.example.com)" }}
+{{- end -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "bearwarden.fullname" . }}
+  labels:
+    {{- include "bearwarden.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "bearwarden.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "bearwarden.labels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ include "bearwarden.serviceAccountName" . }}
+      automountServiceAccountToken: {{ .Values.serviceAccount.automountServiceAccountToken }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: server
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.service.targetPort }}
+              protocol: TCP
+          env:
+            - name: DATA_FOLDER
+              value: /data
+            {{- if .Values.config.databaseUrl }}
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "bearwarden.secretName" . }}
+                  key: DATABASE_URL
+            {{- else }}
+            - name: DATABASE_URL
+              value: /data/db.sqlite3
+            {{- end }}
+            - name: DOMAIN
+              value: {{ .Values.config.domain | quote }}
+            - name: ROCKET_ADDRESS
+              value: "0.0.0.0"
+            - name: ROCKET_PORT
+              value: {{ .Values.service.targetPort | quote }}
+            - name: ROCKET_PROFILE
+              value: release
+            - name: WEB_VAULT_ENABLED
+              value: {{ .Values.config.webVaultEnabled | toString | quote }}
+            - name: SIGNUPS_ALLOWED
+              value: {{ .Values.config.signupsAllowed | toString | quote }}
+            - name: INVITATIONS_ALLOWED
+              value: {{ .Values.config.invitationsAllowed | toString | quote }}
+            - name: SENDS_ALLOWED
+              value: {{ .Values.config.sendsAllowed | toString | quote }}
+            - name: SHOW_PASSWORD_HINT
+              value: {{ .Values.config.showPasswordHint | toString | quote }}
+            - name: EXTENDED_LOGGING
+              value: {{ .Values.config.extendedLogging | toString | quote }}
+            - name: LOG_FILE
+              value: {{ .Values.config.logFile | quote }}
+            - name: TMPDIR
+              value: /tmp
+            - name: ADMIN_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "bearwarden.secretName" . }}
+                  key: ADMIN_TOKEN
+            {{- with .Values.config.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- with .Values.startupProbe }}
+          startupProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.livenessProbe }}
+          livenessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.readinessProbe }}
+          readinessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: data
+          {{- if .Values.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ include "bearwarden.dataClaimName" . }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+        - name: tmp
+          emptyDir:
+            medium: Memory
+            sizeLimit: 64Mi
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

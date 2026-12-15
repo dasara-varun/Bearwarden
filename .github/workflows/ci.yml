@@ -85,6 +85,30 @@ jobs:
         working-directory: web
         run: npm run build
 
+  deploy:
+    name: deployment assets
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install helm
+        uses: azure/setup-helm@v4
+        with:
+          version: "v3.16.4"
+
+      - name: Install kubeconform, hadolint, and shellcheck
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          curl -fsSL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz | tar -xz -C "$HOME/.local/bin" kubeconform
+          curl -fsSL https://github.com/hadolint/hadolint/releases/download/v2.12.0/hadolint-Linux-x86_64 -o "$HOME/.local/bin/hadolint"
+          chmod +x "$HOME/.local/bin/hadolint"
+          curl -fsSL https://github.com/koalaman/shellcheck/releases/download/v0.10.0/shellcheck-v0.10.0.linux.x86_64.tar.xz | tar -xJ -C "$HOME/.local/bin" --strip-components=1 shellcheck-v0.10.0/shellcheck
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Validate deployment assets
+        run: ./scripts/validate-deploy.sh
+
   audit:
     name: dependency audit
     runs-on: ubuntu-latest

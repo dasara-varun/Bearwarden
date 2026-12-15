@@ -49,6 +49,18 @@ npm run dev          # http://localhost:5173
 
 See [`docs/web-client.md`](docs/web-client.md) for the storage model, keyboard shortcuts, and import/export details.
 
+## Self-host the server
+
+```bash
+./deploy/install.sh --domain vault.example.com --email you@example.com
+```
+
+This builds the pinned upstream Vaultwarden image, puts Caddy with hybrid TLS in
+front, writes hardened Compose/backup scripts to `/opt/bearwarden`, and starts
+the stack. Kubernetes users can install `deploy/helm/bearwarden` instead. See
+[`deploy/README.md`](deploy/README.md) for Compose, Helm, backup/restore, and
+Cloudflare notes, and run `./scripts/validate-deploy.sh` to check the assets.
+
 ## Quickstart (local CLI)
 
 Requires Rust 1.100+ (the repo pins the toolchain).
@@ -97,7 +109,7 @@ bearwarden/
 ├── web/                   # React + Vite browser client (AGPL-3.0)
 ├── server/                # pinned Vaultwarden upstream and patch queue
 ├── docs/                  # v2 spec, threat model, web client, sync, ADRs
-├── deploy/                # Caddy hybrid TLS, verification, Compose/Helm (in progress)
+├── deploy/                # Installer, hardened Compose stack, Helm chart, backups, Caddy hybrid TLS
 ├── design/                # design tokens and UI assets
 ├── scripts/               # dev gate, WASM build, server build, compatibility test
 └── .github/workflows/     # CI
@@ -140,7 +152,7 @@ The real client in `web/` implements that design against the Rust core. It store
 ## Current limitations
 
 - The CLI can register, push, and pull against unmodified Vaultwarden, but sync is one-way push/pull without conflict resolution or delete propagation. The web client is still local-only, and there is no browser extension or mobile app yet.
-- The hosted service, billing, and control plane are designed but not built.
+- Single-node self-hosting works via `deploy/install.sh`, Compose, or Helm, with backups and restore. The hosted service, billing, and control plane are designed but not built.
 - Sharing, organization keys, attachments, and recovery kits are specified but not implemented. Import/export is implemented for logins.
 - Classic Bitwarden clients can still use a classic account on the same server, but Bearwarden does not migrate or read legacy ciphers from another client yet.
 - Web storage is per-browser: clearing site data without a backup loses the encrypted vault, and auto-lock is a timeout, not a secure enclave.

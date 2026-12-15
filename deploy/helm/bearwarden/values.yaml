@@ -1,0 +1,165 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (c) Bearwarden Contributors
+#
+# Default values for the Bearwarden Helm chart.
+
+replicaCount: 1
+
+image:
+  repository: bearwarden/server
+  tag: "0.1.0"
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+
+serviceAccount:
+  create: true
+  # Bearwarden does not call the Kubernetes API.
+  automountServiceAccountToken: false
+  annotations: {}
+  name: ""
+
+podAnnotations: {}
+podLabels: {}
+
+# The server image runs as uid/gid 1000 with a read-only root filesystem.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 1000
+  fsGroup: 1000
+  fsGroupChangePolicy: OnRootMismatch
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+  runAsNonRoot: true
+
+config:
+  # Public base URL clients use, including scheme. Required.
+  domain: "https://vault.example.com"
+  signupsAllowed: true
+  invitationsAllowed: true
+  sendsAllowed: false
+  webVaultEnabled: false
+  showPasswordHint: false
+  extendedLogging: true
+  logFile: "/data/vaultwarden.log"
+  # Optional external database URL (PostgreSQL or MySQL). When empty the chart
+  # uses SQLite on the data volume. Stored in the chart Secret.
+  databaseUrl: ""
+  # Extra environment variables as a list of {name, value} or valueFrom maps.
+  extraEnv: []
+
+# Admin panel token (https://<domain>/admin). If empty, the chart generates a
+# 64-character token on first install and reuses it on upgrades. For GitOps,
+# set this from an ExternalSecret or use existingSecret.
+adminToken: ""
+
+# Name of a pre-created Secret in the release namespace that contains
+# ADMIN_TOKEN and, when config.databaseUrl is used, DATABASE_URL. When set, the
+# chart does not create its own Secret.
+existingSecret: ""
+
+persistence:
+  enabled: true
+  accessModes:
+    - ReadWriteOnce
+  size: 10Gi
+  storageClass: ""
+  existingClaim: ""
+  annotations: {}
+
+service:
+  type: ClusterIP
+  port: 80
+  targetPort: 8080
+  annotations: {}
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts:
+    - host: vault.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+startupProbe:
+  httpGet:
+    path: /alive
+    port: http
+  failureThreshold: 30
+  periodSeconds: 5
+
+livenessProbe:
+  httpGet:
+    path: /alive
+    port: http
+  initialDelaySeconds: 10
+  periodSeconds: 30
+  timeoutSeconds: 5
+  failureThreshold: 5
+
+readinessProbe:
+  httpGet:
+    path: /alive
+    port: http
+  initialDelaySeconds: 5
+  periodSeconds: 10
+  timeoutSeconds: 5
+  failureThreshold: 3
+
+networkPolicy:
+  enabled: true
+  # Namespace of the ingress controller allowed to reach the server on its
+  # HTTP port. Leave empty to allow only pods in the release namespace.
+  ingressNamespace: ingress-nginx
+
+podDisruptionBudget:
+  enabled: false
+  minAvailable: 1
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
+# Optional SQLite snapshot CronJob. Disabled by default: the data PVC must be
+# mountable on the CronJob pod (use a ReadWriteMany volume or a single-node
+# storage class), and it does not apply when config.databaseUrl is set. For
+# managed clusters prefer volume snapshots or an external pg_dump pipeline.
+backup:
+  enabled: false
+  schedule: "0 2 * * *"
+  retentionDays: 14
+  storage:
+    size: 10Gi
+    storageClass: ""
+    accessModes:
+      - ReadWriteMany
+    existingClaim: ""
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 250m
+      memory: 256Mi

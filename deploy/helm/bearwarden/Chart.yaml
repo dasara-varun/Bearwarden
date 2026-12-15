@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (c) Bearwarden Contributors
+apiVersion: v2
+name: bearwarden
+description: Bearwarden server - hardened, pinned Vaultwarden with Bearwarden v2 blob sync
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+kubeVersion: ">=1.27.0-0"
+home: https://github.com/bearwarden/bearwarden
+sources:
+  - https://github.com/bearwarden/bearwarden
+keywords:
+  - password-manager
+  - vaultwarden
+  - post-quantum
+  - zero-knowledge
+maintainers:
+  - name: Bearwarden Contributors
+    url: https://github.com/bearwarden
+annotations:
+  category: Security

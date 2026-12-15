@@ -1,0 +1,34 @@
+Bearwarden {{ .Chart.AppVersion }} is deployed as release {{ .Release.Name }}.
+
+{{- if .Values.ingress.enabled }}
+Ingress hosts:
+{{- range .Values.ingress.hosts }}
+  - https://{{ .host }}
+{{- end }}
+{{- else if eq .Values.service.type "NodePort" }}
+Service {{ include "bearwarden.fullname" . }} is exposed on a NodePort.
+{{- else }}
+Reach the service from inside the cluster:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "bearwarden.fullname" . }} 8080:{{ .Values.service.port }}
+{{- end }}
+
+Public URL configured for clients: {{ .Values.config.domain }}
+{{- if and .Values.ingress.enabled (not .Values.ingress.tls) }}
+WARNING: ingress.tls is empty; configure TLS (or a TLS-terminating load balancer) and keep the DOMAIN scheme https.
+{{- end }}
+
+{{- if not .Values.existingSecret }}
+Admin panel token (read from the chart secret):
+  kubectl -n {{ .Release.Namespace }} get secret {{ include "bearwarden.fullname" . }} -o jsonpath='{.data.ADMIN_TOKEN}' | base64 -d; echo
+{{- else }}
+Admin token is in your existing secret {{ .Values.existingSecret }} (key ADMIN_TOKEN).
+{{- end }}
+Admin panel path: {{ .Values.config.domain }}/admin
+
+{{- if .Values.config.signupsAllowed }}
+Signups are currently open. After creating accounts, set config.signupsAllowed=false and upgrade.
+{{- end }}
+
+Register a client and push a vault:
+  bearwarden register --server {{ .Values.config.domain }} --email you@example.com
+  bearwarden push
