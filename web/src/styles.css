@@ -693,6 +693,14 @@ input[type="file"]::file-selector-button {
 	padding: 28px;
 }
 
+.welcome-card .segmented {
+	flex-wrap: wrap;
+}
+
+.welcome-card .segmented-item {
+	flex: 1 1 auto;
+}
+
 .welcome-card-title h2 {
 	font-size: 1.25rem;
 	letter-spacing: -0.01em;

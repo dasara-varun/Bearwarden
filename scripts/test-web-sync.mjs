@@ -91,7 +91,7 @@ const server = http.createServer(async (req, res) => {
 			assert.equal(payload.kdf, 0);
 			assert.equal(payload.kdfIterations, 600000);
 			assert.equal(payload.emailVerificationToken, "verification-token-1");
-			assert.ok(String(payload.key).startsWith("2."), "wrapped account key is CipherString-shaped");
+			assert.ok(String(payload.key).startsWith("bw2."), "account key carries the v2 account envelope");
 			assert.ok(payload.keys.publicKey.length > 100);
 			assert.ok(payload.keys.encryptedPrivateKey.length > 20);
 			assert.ok(!body.includes(PASSWORD), "registration never sends the master password");
@@ -138,8 +138,9 @@ const server = http.createServer(async (req, res) => {
 		}
 
 		if (route === "GET /api/sync") {
+			const account = accounts.get(NORMALIZED);
 			return json(res, 200, {
-				profile: { id: "profile-1", email: NORMALIZED, name: "Bearwarden user" },
+				profile: { id: "profile-1", email: NORMALIZED, name: "Bearwarden user", key: account?.key ?? null },
 				ciphers: [...ciphers.values()],
 			});
 		}
@@ -187,7 +188,7 @@ try {
 	const session = wasm.unlockVault(store, PASSWORD);
 	const item1 = session.addLogin("GitHub", "octocat", "s3cret", "https://github.com", "", "");
 	const keys = JSON.parse(wasm.registrationKeys(session.storeJson()));
-	assert.ok(keys.key.startsWith("2."));
+	assert.ok(keys.key.startsWith("bw2."));
 	ok("creates a local vault, item, and registration keys before connecting");
 
 	// Unregistered emails report non-PBKDF2 KDF and cannot log in.
@@ -219,11 +220,11 @@ try {
 	const remote = await sync.syncVault(base, token);
 	assert.equal(remote.profile.id, "profile-1");
 	assert.equal(remote.ciphers.length, 0);
+	assert.equal(remote.profile.key, keys.key);
 
 	session.rebindOwner(remote.profile.id);
-	const reboundStore = session.storeJson();
 	assert.equal(session.ownerId(), "profile-1");
-	ok("syncs profile and rebinds the local vault owner");
+	ok("syncs profile, exposes the account key, and rebinds the local vault owner");
 
 	// Push the first item, then update it.
 	const blob1 = session.blobForItem(item1);
@@ -237,8 +238,23 @@ try {
 	);
 	ok("creates and updates v2 cipher blobs and propagates 404 errors");
 
-	// A second device-like session starts from the snapshot and pulls a new item.
-	const reader = wasm.unlockVault(reboundStore, PASSWORD);
+	// A fresh device joins using only the server account key, then pulls items.
+	const freshRemote = await sync.syncVault(base, token);
+	assert.ok(freshRemote.profile.key?.startsWith("bw2."));
+	const freshStore = wasm.vaultFromAccountKey(freshRemote.profile.key, freshRemote.profile.id);
+	assert.equal(JSON.parse(wasm.vaultMeta(freshStore)).ownerId, "profile-1");
+	const reader = wasm.unlockVault(freshStore, PASSWORD);
+	const firstPull = JSON.parse(reader.pullCiphers(JSON.stringify(freshRemote.ciphers)));
+	assert.equal(firstPull.added, 1);
+	assert.deepEqual(firstPull.failed, []);
+	assert.equal(JSON.parse(reader.getLogin(item1)).password, "s3cret");
+	await assert.rejects(
+		Promise.resolve().then(() => wasm.unlockVault(freshStore, "wrong password that is long enough")),
+		/decrypt|authentication|password/i,
+	);
+	ok("joins a fresh device from the server account key and unlocks existing items");
+
+	// The joined device pulls a new item created elsewhere.
 	const item2 = session.addLogin("Mail", "me@example.com", "mail-pass", "https://mail.example.com", "", "");
 	const blob2 = session.blobForItem(item2);
 	const cipher2 = await sync.createCipher(base, token, blob2);
@@ -252,7 +268,7 @@ try {
 	assert.equal(pull.items.length, 2);
 	assert.equal(JSON.parse(reader.getLogin(item2)).password, "mail-pass");
 	assert.ok(!reader.storeJson().includes("mail-pass"), "pulled vault stays encrypted at rest");
-	ok("pulls a new item into a second session without storing plaintext");
+	ok("pulls a new item into the joined device without storing plaintext");
 
 	// A blob encrypted for another account fails closed during pull.
 	const other = wasm.unlockVault(wasm.createVault(PASSWORD, true), PASSWORD);

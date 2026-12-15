@@ -7,7 +7,7 @@
 //! documents are the same JSON the CLI writes, and every secret crosses the
 //! boundary only when the UI explicitly asks for it.
 
-use bearwarden_api::{CipherBlob, RegistrationKeys, RemoteCipher};
+use bearwarden_api::{CipherBlob, RegistrationKeys, RemoteCipher, decode_account_key};
 use bearwarden_core::generator::{generate_passphrase, generate_password};
 use bearwarden_core::{KdfParams, TotpConfig};
 use bearwarden_vault::{ExportFormat, ImportFormat, Login, Store};
@@ -118,6 +118,15 @@ pub fn registration_keys(store_json: &str) -> Result<String, JsError> {
         "wrappedPrivateKey": keys.wrapped_private_key,
     })
     .to_string())
+}
+
+/// Bootstrap an empty local vault document from a server account's opaque
+/// `key` envelope. Unlock it with the master password and pull ciphers next.
+#[wasm_bindgen(js_name = vaultFromAccountKey)]
+pub fn vault_from_account_key(account_key: &str, owner_id: &str) -> Result<String, JsError> {
+    let envelope = decode_account_key(account_key).map_err(js_err)?;
+    let store = Store::from_account(owner_id, envelope).map_err(js_err)?;
+    store.to_json_compact().map_err(js_err)
 }
 
 #[wasm_bindgen(js_name = coreVersion)]

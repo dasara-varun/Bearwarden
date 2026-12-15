@@ -101,4 +101,9 @@ export function registrationKeys(storeJson: string): RegistrationKeys {
 	return JSON.parse(core.registrationKeys(storeJson)) as RegistrationKeys;
 }
 
+/** Empty vault document bootstrapped from a server account key envelope. */
+export function vaultFromAccountKey(accountKey: string, ownerId: string): string {
+	return core.vaultFromAccountKey(accountKey, ownerId);
+}
+
 export type { PullReport };

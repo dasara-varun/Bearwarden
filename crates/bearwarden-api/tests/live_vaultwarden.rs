@@ -17,7 +17,7 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use bearwarden_api::{CipherBlob, Client, RegistrationKeys, decrypt_sync};
+use bearwarden_api::{CipherBlob, Client, RegistrationKeys, decode_account_key, decrypt_sync};
 use bearwarden_core::KdfParams;
 use bearwarden_vault::{Login, Store};
 
@@ -59,6 +59,20 @@ fn round_trip_against_live_vaultwarden() {
     assert_eq!(sync.profile.email, email);
     assert!(sync.ciphers.is_empty());
 
+    // A fresh device bootstraps solely from the opaque account key the server
+    // returns on login/sync, then unlocks it locally with the same password.
+    let server_key = sync
+        .profile
+        .key
+        .as_deref()
+        .or(tokens.key.as_deref())
+        .expect("server returns the account key envelope");
+    let joined_envelope = decode_account_key(server_key).unwrap();
+    let joined_store = Store::from_account(&sync.profile.id, joined_envelope).unwrap();
+    let joined_account = joined_store.unlock(password).unwrap();
+    assert_eq!(joined_account.account_key(), account.account_key());
+    assert!(joined_store.unlock("wrong password long enough").is_err());
+
     // Bind the local vault to the server profile id, which is the AAD owner.
     let owner_id = sync.profile.id.clone();
     store.rebind_owner(&account, &owner_id).unwrap();
@@ -98,6 +112,13 @@ fn round_trip_against_live_vaultwarden() {
     assert_eq!(logins[0].server_id, server_id);
     assert_eq!(logins[0].item.id, item_id);
     assert_eq!(logins[0].login, login);
+
+    // The device that joined from the account key can decrypt the uploaded
+    // cipher using only what the server returned.
+    let (joined_logins, joined_failed) = decrypt_sync(&joined_account, &sync);
+    assert!(joined_failed.is_empty(), "{joined_failed:?}");
+    assert_eq!(joined_logins.len(), 1);
+    assert_eq!(joined_logins[0].login, login);
 
     // Update in place.
     let mut edited = login.clone();

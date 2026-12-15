@@ -69,4 +69,8 @@ pub struct Profile {
     pub email: String,
     #[serde(default)]
     pub name: Option<String>,
+    /// Opaque account key published at registration (a `bw2.` envelope for
+    /// Bearwarden accounts; classic Bitwarden accounts return their akey).
+    #[serde(default, alias = "Key")]
+    pub key: Option<String>,
 }

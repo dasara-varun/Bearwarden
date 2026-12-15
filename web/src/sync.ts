@@ -37,6 +37,8 @@ export interface RemoteProfile {
 	id: string;
 	email: string;
 	name?: string | null;
+	/** Opaque account key envelope used to bootstrap a fresh device. */
+	key?: string | null;
 }
 
 export interface RemoteSync {
@@ -292,6 +294,7 @@ export async function syncVault(base: string, token: string): Promise<RemoteSync
 			id: profile.id,
 			email: profile.email,
 			name: typeof profile.name === "string" ? profile.name : null,
+			key: typeof profile.key === "string" ? profile.key : null,
 		},
 		ciphers,
 	};

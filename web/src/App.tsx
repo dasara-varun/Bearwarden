@@ -39,6 +39,7 @@ import {
 	initCore,
 	registrationKeys,
 	unlockVault,
+	vaultFromAccountKey,
 	vaultMeta,
 	type ExportFormat,
 	type Health,
@@ -353,6 +354,61 @@ export default function App() {
 		}.`;
 	}
 
+
+	async function handleJoin(server: string, email: string, password: string) {
+		const base = normalizeServer(server);
+		const normalized = normalizeEmail(email);
+		if (!normalized.includes("@") || normalized.length < 5) {
+			throw new Error("Enter a valid email address");
+		}
+		const token = await serverLogin(base, normalized, password, authHash);
+		const remote = await syncVault(base, token);
+		if (!remote.profile.key) {
+			throw new Error(
+				"This server account does not contain a Bearwarden v2 account key. It may be a classic Bitwarden account, which Bearwarden cannot open.",
+			);
+		}
+		const joinedJson = vaultFromAccountKey(remote.profile.key, remote.profile.id);
+		const joined = unlockVault(joinedJson, password);
+		let report: PullReport;
+		let finalJson: string;
+		try {
+			report = JSON.parse(joined.pullCiphers(JSON.stringify(remote.ciphers))) as PullReport;
+			finalJson = joined.storeJson();
+			await saveVault(finalJson);
+		} catch (cause) {
+			joined.free();
+			throw cause;
+		}
+		const next: SyncState = { server: base, email: normalized, items: {} };
+		for (const mapping of report.items) next.items[mapping.id] = mapping.serverId;
+		try {
+			await saveSyncState(next);
+		} catch (cause) {
+			joined.free();
+			throw cause;
+		}
+		session?.free();
+		setStoreJson(finalJson);
+		setMeta(vaultMeta(finalJson));
+		setSession(joined);
+		setSyncState(next);
+		setSelectedId(null);
+		setEditor(null);
+		setShowGenerator(false);
+		setShowSettings(false);
+		setStatus("unlocked");
+		setUnlockError(null);
+		setRevision((current) => current + 1);
+		const skipped = report.failed.length
+			? ` · ${report.failed.length} unreadable item${report.failed.length === 1 ? "" : "s"} skipped`
+			: "";
+		notify(
+			`Joined ${normalized} · pulled ${report.added} item${report.added === 1 ? "" : "s"}${skipped}`,
+			skipped ? "info" : "ok",
+		);
+	}
+
 	async function handleSyncPush(password: string) {
 		if (!session) throw new Error("Vault is locked");
 		if (!syncState) throw new Error("Not connected to a server");
@@ -470,6 +526,7 @@ export default function App() {
 					onUnlock={handleUnlock}
 					onCreate={handleCreate}
 					onRestore={handleRestore}
+					onJoin={handleJoin}
 					onReset={() => setResetOpen(true)}
 				/>
 			) : null}

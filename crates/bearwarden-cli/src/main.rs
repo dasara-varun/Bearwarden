@@ -114,6 +114,15 @@ enum Command {
         #[arg(long)]
         email: String,
     },
+    /// Join an existing server account on a fresh device (no local vault needed).
+    Join {
+        /// Server base URL, for example https://vault.example.com.
+        #[arg(long)]
+        server: String,
+        /// Account email.
+        #[arg(long)]
+        email: String,
+    },
     /// Upload new and changed items to the server.
     Push,
     /// Download items from the server into the local vault.
@@ -176,6 +185,7 @@ fn run() -> Result<()> {
             skip_existing,
         } => cmd_import(&settings, &file, format.as_deref(), skip_existing),
         Command::Register { server, email } => sync::cmd_register(&settings, &server, &email),
+        Command::Join { server, email } => sync::cmd_join(&settings, &server, &email),
         Command::Push => sync::cmd_push(&settings),
         Command::Pull => sync::cmd_pull(&settings),
         Command::Server => sync::cmd_status(&settings),

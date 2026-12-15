@@ -2,7 +2,8 @@
 
 The browser client in `web/` is a React + Vite app that runs the shared Rust core
 through WebAssembly. It is the reference UI for the hosted service and a usable
-local vault today, with optional server sync for newly connected accounts.
+local vault today, with optional server sync for new accounts and joining
+existing accounts on a fresh browser.
 
 ## Architecture
 
@@ -81,6 +82,13 @@ the vault also deletes the sync mapping.
   items or pull missing remote items. Existing local items win on id conflicts;
   deletes are not propagated. The UI must be served from the same origin as the
   server (or the server must allow the origin via CORS).
+- **Join an existing account**: On a fresh browser, Welcome → Join a server asks
+  for the server URL, account email, and master password. Signing in fetches the
+  server's opaque `bw2.` account key envelope, `vaultFromAccountKey` builds an
+  empty store bound to the server profile id, the master password unlocks it
+  with Argon2id, and all readable v2 ciphers are pulled and merged. The mapping
+  is saved so Settings → Server sync can push/pull afterward. Classic Bitwarden
+  accounts and wrong passwords are rejected before anything is stored.
 
 ## Keyboard shortcuts
 
@@ -112,14 +120,15 @@ the vault also deletes the sync mapping.
 ## Verification
 
 - `cargo test --workspace` — workspace Rust tests (including sync API tests).
-- `node scripts/test-wasm.cjs` — 15 end-to-end checks against the Node WASM build:
+- `node scripts/test-wasm.cjs` — 16 end-to-end checks against the Node WASM build:
   create/unlock, wrong password, CRUD, rename, AAD tamper detection, import/export,
   idempotent import, generators, TOTP, identity exposure, auth hash/registration
-  keys, v2 blob pull/rebind/cross-vault rejection.
-- `node scripts/test-web-sync.mjs` — 9-stage browser sync client test against an
+  keys, account-key device join, v2 blob pull/rebind/cross-vault rejection.
+- `node scripts/test-web-sync.mjs` — 10-stage browser sync client test against an
   in-process mock of the Vaultwarden API using the real WASM core, including
-  registration, login, push/update, 404 handling, pull into a second session,
-  cross-account rejection, and URL/email validation.
+  registration, login, push/update, 404 handling, joining a fresh device from the
+  server account key, pull into the joined device, cross-account rejection, and
+  URL/email validation.
 - Manual browser pass on the production bundle: create, reload, wrong password,
   unlock, add with generated password and TOTP, import (1 added / 2 skipped),
   plaintext export, edit, search, delete, encrypted backup, restore, theme
@@ -129,9 +138,12 @@ the vault also deletes the sync mapping.
 
 ## Sync limitations
 
-- Registering creates a new server account from the current vault. There is no
-  "join an existing account on a fresh device" flow yet: another browser cannot
-  recover the account's wrapped identity and KDF parameters from the server.
+- Registering creates a new server account from the current vault. Joining on a
+  fresh browser requires the Welcome onboarding screen (a browser that already
+  holds a local vault must delete it or restore/export separately first).
+- Changing the account master password or rotating account keys is not
+  implemented. Classic Bitwarden clients do not understand the `bw2.` account
+  envelope or v2 cipher blobs; do not mix clients on one account.
 - Sync is push/pull, not delta reconciliation. Push refreshes every linked item;
   pull adds missing items and keeps local copies of existing ids. Deletes do not
   propagate, and concurrent edits are not surfaced.

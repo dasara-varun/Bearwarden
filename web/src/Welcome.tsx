@@ -15,12 +15,15 @@ type Props = {
 	onUnlock: (password: string) => Promise<void>;
 	onCreate: (password: string) => Promise<void>;
 	onRestore: (storeJson: string) => Promise<void>;
+	onJoin: (server: string, email: string, password: string) => Promise<void>;
 	onReset: () => void;
 };
 
-export function Welcome({ mode, meta, error, onUnlock, onCreate, onRestore, onReset }: Props) {
-	const [createTab, setCreateTab] = useState<"create" | "restore">("create");
+export function Welcome({ mode, meta, error, onUnlock, onCreate, onRestore, onJoin, onReset }: Props) {
+	const [createTab, setCreateTab] = useState<"create" | "restore" | "join">("create");
 	const [password, setPassword] = useState("");
+	const [joinServer, setJoinServer] = useState("");
+	const [joinEmail, setJoinEmail] = useState("");
 	const [confirm, setConfirm] = useState("");
 	const [restored, setRestored] = useState<string | null>(null);
 	const [restoredItems, setRestoredItems] = useState<number | null>(null);
@@ -81,6 +84,22 @@ export function Welcome({ mode, meta, error, onUnlock, onCreate, onRestore, onRe
 			setConfirm("");
 		} catch (cause) {
 			setLocalError(errorMessage(cause, "Could not create the vault."));
+		} finally {
+			setBusy(false);
+		}
+	}
+
+	async function handleJoin(event: FormEvent) {
+		event.preventDefault();
+		setBusy(true);
+		setLocalError(null);
+		try {
+			await onJoin(joinServer, joinEmail, password);
+			setPassword("");
+			setJoinEmail("");
+		} catch (cause) {
+			setLocalError(errorMessage(cause, "Could not join that account."));
+			setPassword("");
 		} finally {
 			setBusy(false);
 		}
@@ -167,7 +186,8 @@ export function Welcome({ mode, meta, error, onUnlock, onCreate, onRestore, onRe
 						</li>
 					</ul>
 					<p className="welcome-footnote">
-						No account. No tracking. This preview keeps your encrypted vault in this browser.
+						No account required. No tracking. Your encrypted vault stays in this browser unless
+						you connect a server.
 					</p>
 				</aside>
 			) : null}
@@ -206,9 +226,25 @@ export function Welcome({ mode, meta, error, onUnlock, onCreate, onRestore, onRe
 								onClick={() => {
 									setCreateTab("restore");
 									setLocalError(null);
+									setPassword("");
+									setConfirm("");
 								}}
 							>
 								Restore a backup
+							</button>
+							<button
+								type="button"
+								role="tab"
+								aria-selected={createTab === "join"}
+								className={cx("segmented-item", createTab === "join" && "active")}
+								onClick={() => {
+									setCreateTab("join");
+									setLocalError(null);
+									setPassword("");
+									setConfirm("");
+								}}
+							>
+								Join a server
 							</button>
 						</div>
 
@@ -246,7 +282,7 @@ export function Welcome({ mode, meta, error, onUnlock, onCreate, onRestore, onRe
 									{busy ? "Creating…" : "Create vault"}
 								</button>
 							</form>
-						) : (
+						) : createTab === "restore" ? (
 							<form onSubmit={handleRestore} className="form-stack">
 								<div className="welcome-card-title">
 									<h2>Restore a vault backup</h2>
@@ -286,6 +322,78 @@ export function Welcome({ mode, meta, error, onUnlock, onCreate, onRestore, onRe
 								>
 									{busy ? <Spinner label="Restoring vault" /> : <Icon name="upload" size={18} />}
 									{busy ? "Restoring…" : "Use this backup"}
+								</button>
+							</form>
+						) : (
+							<form onSubmit={handleJoin} className="form-stack">
+								<div className="welcome-card-title">
+									<h2>Join an existing account</h2>
+									<p>Sign in on this device to restore the account from your server.</p>
+								</div>
+								<div className="input-group">
+									<label htmlFor="join-server">Server URL</label>
+									<input
+										id="join-server"
+										type="url"
+										value={joinServer}
+										onChange={(event) => setJoinServer(event.target.value)}
+										autoComplete="url"
+										required
+										placeholder="https://vault.example.com"
+									/>
+								</div>
+								<div className="input-group">
+									<label htmlFor="join-email">Account email</label>
+									<input
+										id="join-email"
+										type="email"
+										value={joinEmail}
+										onChange={(event) => setJoinEmail(event.target.value)}
+										autoComplete="email"
+										required
+										placeholder="you@example.com"
+									/>
+								</div>
+								<div className="input-group">
+									<label htmlFor="join-password">Master password</label>
+									<div className="input-with-action">
+										<input
+											id="join-password"
+											type={showPassword ? "text" : "password"}
+											value={password}
+											onChange={(event) => setPassword(event.target.value)}
+											autoComplete="current-password"
+											required
+											placeholder="Enter your master password"
+										/>
+										<button
+											type="button"
+											className="icon-btn input-action"
+											onClick={() => setShowPassword((current) => !current)}
+											aria-label={showPassword ? "Hide password" : "Show password"}
+										>
+											<Icon name={showPassword ? "eye-off" : "eye"} size={17} />
+										</button>
+									</div>
+								</div>
+								<p className="hint">
+									<Icon name="shield-check" size={15} /> The server returns only your encrypted
+									account envelope. Your master password unlocks it in this browser and is
+									never stored or sent. The web app must share an origin with the server or the
+									server must allow this origin.
+								</p>
+								{shownError ? (
+									<p className="form-error" role="alert">
+										{shownError}
+									</p>
+								) : null}
+								<button
+									type="submit"
+									className="btn btn-primary btn-block"
+									disabled={busy || !password}
+								>
+									{busy ? <Spinner label="Joining account" /> : <Icon name="download" size={18} />}
+									{busy ? "Joining…" : "Join and pull vault"}
 								</button>
 							</form>
 						)}

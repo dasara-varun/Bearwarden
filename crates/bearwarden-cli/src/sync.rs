@@ -12,7 +12,9 @@ use std::collections::BTreeMap;
 use std::fs;
 
 use anyhow::{Context, Result, bail};
-use bearwarden_api::{CipherBlob, Client, RegistrationKeys, decrypt_sync};
+use bearwarden_api::{
+    CipherBlob, Client, RegistrationKeys, decode_account_key, decrypt_sync, normalize_email,
+};
 use bearwarden_vault::Store;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
@@ -118,6 +120,83 @@ pub fn cmd_register(settings: &Settings, server: &str, email: &str) -> Result<()
     println!("Local items: {} (uploaded {pushed})", store.items.len());
     println!("Next: bearwarden push   # upload changes");
     println!("      bearwarden pull   # fetch items from another device");
+    Ok(())
+}
+
+/// Join an existing Bearwarden account on a fresh device.
+///
+/// The server's opaque `key` field carries the full v2 account envelope (KDF
+/// parameters/salt, wrapped account key, hybrid identity). Signing in fetches
+/// it, the master password unlocks it locally, and every readable v2 cipher is
+/// downloaded into a new `vault.json` bound to the server profile id.
+pub fn cmd_join(settings: &Settings, server: &str, email: &str) -> Result<()> {
+    let server = server.trim().trim_end_matches('/').to_owned();
+    if server.is_empty() {
+        bail!("--server must be an http(s) URL");
+    }
+    let email = normalize_email(email);
+    if !email.contains('@') || email.len() < 5 {
+        bail!("--email must look like an email address");
+    }
+    let path = crate::store_path(settings);
+    if path.exists() {
+        bail!(
+            "a local vault already exists at {}; use `bearwarden pull` for a vault already bound to this account, or pass a fresh --home",
+            path.display()
+        );
+    }
+
+    let password = read_password(settings, "Master password: ", false)?;
+    let mut client = Client::new(&server);
+    client
+        .prelogin(&email)
+        .with_context(|| format!("connecting to {server}"))?;
+    let tokens = client
+        .login(&email, &password)
+        .with_context(|| format!("signing in to {server} as {email}"))?;
+    let sync = client.sync()?;
+    let key = sync
+        .profile
+        .key
+        .as_deref()
+        .or(tokens.key.as_deref())
+        .ok_or_else(|| anyhow::anyhow!("the server did not return this account's key envelope"))?;
+    let envelope =
+        decode_account_key(key).context("this server account is not a Bearwarden v2 account")?;
+    let mut store = Store::from_account(&sync.profile.id, envelope)
+        .context("bootstrapping a vault from the account envelope")?;
+    let account = store
+        .unlock(&password)
+        .context("unlocking the account envelope with the master password")?;
+
+    let (logins, failed) = decrypt_sync(&account, &sync);
+    let mut state = SyncState {
+        server: server.clone(),
+        email: email.clone(),
+        items: BTreeMap::new(),
+    };
+    let failed_count = failed.len();
+    for remote in logins {
+        state
+            .items
+            .insert(remote.item.id.clone(), remote.server_id.clone());
+        store
+            .insert_item(&account, remote.item)
+            .context("inserting a decrypted server item")?;
+    }
+    let pulled = store.items.len();
+    save_store(settings, &store)?;
+    save_state(settings, &state)?;
+
+    println!("Joined {email} on {server}");
+    println!("Pulled {pulled} item(s) into {}", path.display());
+    for (server_id, error) in failed {
+        eprintln!("warning: could not decrypt cipher {server_id}: {error}");
+    }
+    if failed_count > 0 {
+        eprintln!("warning: {failed_count} remote cipher(s) were skipped as unreadable");
+    }
+    println!("Next: bearwarden push   # upload changes");
     Ok(())
 }
 

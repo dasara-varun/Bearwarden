@@ -195,9 +195,41 @@ check("derives server auth hash and registration keys", () => {
 	assert.notEqual(hash, wasm.authHash(PASSWORD, "bob@example.com", 1000));
 	assert.throws(() => wasm.authHash(PASSWORD, "a@example.com", 0));
 	const keys = JSON.parse(wasm.registrationKeys(store));
-	assert.ok(keys.key.startsWith("2."));
+	assert.ok(keys.key.startsWith("bw2."));
 	assert.ok(keys.publicKey.length > 100);
 	assert.ok(keys.wrappedPrivateKey.length > 20);
+});
+
+check("joins a fresh device from an account key envelope", () => {
+	const original = wasm.createVault(PASSWORD, true);
+	const originalSession = wasm.unlockVault(original, PASSWORD);
+	const itemId = originalSession.addLogin("Joined", "alice", "joined-secret", "", "", "");
+	const keys = JSON.parse(wasm.registrationKeys(originalSession.storeJson()));
+	// The registered device rebinds to the server profile id before uploading.
+	originalSession.rebindOwner("server-profile-1");
+	const blob = originalSession.blobForItem(itemId);
+
+	const joined = wasm.vaultFromAccountKey(keys.key, "server-profile-1");
+	const meta = JSON.parse(wasm.vaultMeta(joined));
+	assert.equal(meta.items, 0);
+	assert.equal(meta.ownerId, "server-profile-1");
+	const session = wasm.unlockVault(joined, PASSWORD);
+	assert.equal(session.ownerId(), "server-profile-1");
+	assert.equal(JSON.parse(session.list()).length, 0);
+	assert.throws(() => wasm.unlockVault(joined, "wrong password 123"));
+	const pull = JSON.parse(session.pullCiphers(JSON.stringify([{ id: "c1", type: 1, data: blob }])));
+	assert.equal(pull.added, 1);
+	assert.deepEqual(pull.failed, []);
+	assert.equal(JSON.parse(session.getLogin(itemId)).password, "joined-secret");
+	// A blob encrypted for another owner still fails closed.
+	const otherOwner = wasm.vaultFromAccountKey(keys.key, "other-owner");
+	const otherSession = wasm.unlockVault(otherOwner, PASSWORD);
+	const cross = JSON.parse(otherSession.pullCiphers(JSON.stringify([{ id: "c1", type: 1, data: blob }])));
+	assert.equal(cross.added, 0);
+	assert.equal(cross.failed.length, 1);
+	// Classic or malformed account keys are rejected.
+	assert.throws(() => wasm.vaultFromAccountKey("2.abc|def|", "owner"));
+	assert.throws(() => wasm.vaultFromAccountKey(keys.key, " "));
 });
 
 check("produces and merges v2 cipher blobs with AAD binding", () => {

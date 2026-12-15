@@ -139,6 +139,24 @@ impl Store {
         Self::create(password, KdfParams::generate()?)
     }
 
+    /// Bootstrap an empty local vault from an account envelope published by a
+    /// server (a fresh device joining an existing account). The caller must
+    /// supply the server profile id as the owner so item AAD matches the
+    /// ciphers that will be pulled.
+    pub fn from_account(owner_id: &str, account: AccountEnvelope) -> Result<Self> {
+        let owner_id = owner_id.trim();
+        if owner_id.is_empty() {
+            return Err(VaultError::InvalidDocument("owner id is empty"));
+        }
+        account.validate()?;
+        Ok(Self {
+            v: STORE_VERSION,
+            owner_id: owner_id.to_owned(),
+            account,
+            items: Vec::new(),
+        })
+    }
+
     pub fn from_json(bytes: &[u8]) -> Result<Self> {
         let store: Self = serde_json::from_slice(bytes)?;
         store.validate()?;
@@ -507,6 +525,18 @@ mod tests {
         for needle in ["s3cret-unique-value", "alice", "recovery codes"] {
             assert!(!json.contains(needle), "vault JSON leaked {needle}");
         }
+    }
+
+    #[test]
+    fn from_account_joins_an_existing_vault() {
+        let (original, account) = vault();
+        let joined = Store::from_account("server-owner", original.account.clone()).unwrap();
+        assert_eq!(joined.owner_id, "server-owner");
+        assert!(joined.items.is_empty());
+        let unlocked = joined.unlock(PASSWORD).unwrap();
+        assert_eq!(account.account_key(), unlocked.account_key());
+        assert!(joined.unlock("wrong password, long enough").is_err());
+        assert!(Store::from_account("", original.account).is_err());
     }
 
     #[test]

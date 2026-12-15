@@ -6,6 +6,28 @@ All notable changes to Bearwarden are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Browser server sync: Settings → Server sync registers a new account on an
+  unmodified Vaultwarden server, pushes new/changed v2 blobs, pulls missing
+  items, and disconnects. Tokens stay in memory and the master password is
+  requested for each operation.
+- Joining an existing account on a fresh device: CLI `bearwarden join` and
+  browser Welcome → Join a server recover the account from the opaque `bw2.`
+  account envelope stored in the server's `key` field, unlock locally with
+  Argon2id, and pull remote v2 blobs.
+- Same-origin web hosting in the Compose edge image: `Dockerfile.web` builds
+  WASM + Vite from the repo and Caddy serves the SPA with strict CSP alongside
+  the API reverse proxy. The installer stages a clean source build context.
+- Tests: 16-check WASM smoke test, 10-stage browser sync mock-server test, and
+  live Vaultwarden join coverage in the integration test and compatibility
+  script.
+
+### Security
+
+- Account key envelopes are validated before use and bound to the server profile
+  id; classic/malformed keys and cross-account blobs fail closed.
+
 ## [0.1.0-alpha.1] - 2026-12-13
 
 ### Added

@@ -30,7 +30,10 @@ pub mod client;
 pub mod models;
 
 pub use auth::{DEFAULT_KDF_ITERATIONS, master_key, master_password_hash, normalize_email};
-pub use blob::{CipherBlob, RegistrationKeys, is_v2_blob};
+pub use blob::{
+    ACCOUNT_KEY_PREFIX, CipherBlob, RegistrationKeys, decode_account_key, encode_account_key,
+    is_v2_blob,
+};
 #[cfg(feature = "client")]
 pub use client::Client;
 pub use models::{CLIENT_VERSION, LoginTokens, Prelogin, Profile, RemoteCipher, SyncResponse};
