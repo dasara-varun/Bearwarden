@@ -2,7 +2,7 @@
 
 **A zero-knowledge password vault with hybrid post-quantum cryptography, built to be self-hosted or used as a managed service.**
 
-> **Status: pre-alpha.** The Rust core, local CLI, and browser vault client work and are covered by tests, including optional server sync and joining an existing account on a fresh device. The cryptography has **not been independently audited**, conflict handling and key rotation are not complete, and the published clients are not available. Do not store real credentials in it.
+> **Status: pre-alpha.** The Rust core, local CLI, browser vault client, and Chromium MV3 browser extension work and are covered by tests, including optional server sync and joining an existing account on a fresh device. The cryptography has **not been independently audited**, conflict handling and key rotation are not complete, and the published clients/store listings are not available. Do not store real credentials in it.
 
 Bearwarden is the product that came out of the planning material in `res/`. It is an AGPL-3.0 fork-in-spirit of [Vaultwarden](https://github.com/dani-garcia/vaultwarden): the same fast, zero-knowledge sync server, extended with a versioned hybrid-PQC vault format, first-class self-hosting, and a managed cloud for people who do not want to run a server.
 
@@ -33,7 +33,8 @@ We say that plainly instead of claiming “Kyber encrypts your vault.” The vau
 - A shared `bearwarden-vault` crate used by the CLI, the WASM bindings, and the web app: encrypted `vault.json`, login CRUD, health counts, and import/export for Bitwarden JSON/CSV, 1Password/LastPass/Chrome CSV, and Bearwarden exports.
 - TOTP (RFC 6238) with `otpauth://` parsing, SHA-1/SHA-256/SHA-512, 6–8 digits, and 30/60-second periods. Codes are computed on the client.
 - A browser client (`web/`) compiled from the same Rust core through WebAssembly: create/unlock, search, add/edit/delete, password and passphrase generator, live TOTP countdown, import/export, encrypted backup and restore, optional Vaultwarden sync (register, join on a fresh browser, push, pull missing), light/dark/system themes, and auto-lock.
-- **88 Rust tests** (36 core, 26 vault, 15 end-to-end CLI, 11 API), with a live Vaultwarden sync test and a doctest, plus 16 Node WASM smoke checks and a 10-stage browser-sync client test. The web build is typechecked and passes Lighthouse 100/100/100 (accessibility, best practices, SEO).
+- A Chromium Manifest V3 popup extension (`extension/`) on the same Rust/WASM core: offline local vault, site-aware autofill via on-demand activeTab injection, TOTP with live countdown, password/passphrase generator, encrypted backup export/restore, auto-lock, light/dark themes, and least-privilege permissions (no host permissions, no network requests).
+- **88 Rust tests** (36 core, 26 vault, 15 end-to-end CLI, 11 API), with a live Vaultwarden sync test and a doctest, plus 16 Node WASM smoke checks, a 10-stage browser-sync client test, and 8 offline extension checks. The web build is typechecked and passes Lighthouse 100/100/100 (accessibility, best practices, SEO).
 
 ## Quickstart (web client)
 
@@ -48,6 +49,24 @@ npm run dev          # http://localhost:5173
 `npm run build` typechecks the app and writes a static bundle to `web/dist/`. The bundle loads `bearwarden_wasm_bg.wasm` from the same origin. By default it is a local vault: nothing is sent to a server. You can optionally connect a new account to an unmodified Vaultwarden server from Settings → Server sync, or join an existing account on a fresh browser from Welcome → Join a server; requests then go only to the server URL you enter. The encrypted vault is stored in IndexedDB (localStorage fallback), and the master password and keys live only in memory until you lock.
 
 See [`docs/web-client.md`](docs/web-client.md) for the storage model, keyboard shortcuts, and import/export details.
+
+## Quickstart (browser extension)
+
+Requires Node 22+ and the Rust toolchain for the shared WASM build.
+
+```bash
+cd extension
+npm install
+npm run build        # unpacked MV3 extension in extension/dist/
+node ../scripts/test-extension.mjs
+```
+
+Open `chrome://extensions`, enable Developer mode, choose **Load unpacked**, and
+select `extension/dist`. The extension is an offline vault today: create a vault
+or open an encrypted backup, add logins, and click **Autofill** on a site whose
+host matches the saved login. See [`docs/extension.md`](docs/extension.md) for
+the permission model, autofill matching rules, manual test checklist, and
+current limits (no extension sync/passkeys yet).
 
 ## Self-host the server
 
@@ -111,8 +130,9 @@ bearwarden/
 │   ├── bearwarden-api/    # Vaultwarden sync client and v2 blob layer
 │   └── bearwarden-cli/    # CLI client, local and synced
 ├── web/                   # React + Vite browser client (AGPL-3.0)
+├── extension/             # Chromium MV3 popup extension on shared WASM (AGPL-3.0)
 ├── server/                # pinned Vaultwarden upstream and patch queue
-├── docs/                  # v2 spec, threat model, web client, sync, ADRs
+├── docs/                  # v2 spec, threat model, web client, extension, sync, ADRs
 ├── deploy/                # Installer, hardened Compose stack, Helm chart, backups, Caddy hybrid TLS
 ├── design/                # design tokens and UI assets
 ├── scripts/               # dev gate, WASM build, server build, compatibility test
@@ -141,7 +161,7 @@ See [`docs/spec-v2.md`](docs/spec-v2.md) and [`docs/threat-model.md`](docs/threa
 | P1 (done) | v2 spec, core crypto, CLI, CI, hybrid TLS |
 | P2 (done) | Web SPA, import/export, design system, encrypted backup |
 | P3 (in progress) | Vaultwarden sync client, opaque v2 blob layer, device join via account envelope, compatibility harness; next: key rotation/password change, teams, org keys, audit log |
-| P4 | Managed cloud, entitlements, storage, self-host installer, extension |
+| P4 (in progress) | MV3 offline extension with autofill, TOTP, generator, encrypted backups; next: extension sync/join, passkeys, control plane, entitlements, storage |
 | P5 | Desktop and mobile clients, autofill, biometrics |
 | P6 | External audit, bug bounty, beta, launch |
 
@@ -155,7 +175,8 @@ The real client in `web/` implements that design against the Rust core. It store
 
 ## Current limitations
 
-- The CLI and web client can register a new account against unmodified Vaultwarden, join it on a fresh device, push, and pull. Sync is one-way push/pull without conflict resolution or delete propagation, and changing the master password/rotating keys is not implemented. Joining in the browser is offered on the fresh-browser onboarding screen; browser sync requires same-origin hosting or server CORS. There is no browser extension, desktop app, or mobile app yet.
+- The CLI and web client can register a new account against unmodified Vaultwarden, join it on a fresh device, push, and pull. Sync is one-way push/pull without conflict resolution or delete propagation, and changing the master password/rotating keys is not implemented. Joining in the browser is offered on the fresh-browser onboarding screen; browser sync requires same-origin hosting or server CORS.
+- The Chromium MV3 extension is offline-only and loaded unpacked from `extension/dist`: it does not sync/join servers, store a passkey, or run in an automated browser test yet; use encrypted backups to move a vault between it and the web/CLI clients. Firefox packaging and a store listing are not done. There is no desktop or mobile app yet.
 - Single-node self-hosting works via `deploy/install.sh`, Compose, or Helm, with backups and restore. The hosted service, billing, and control plane are designed but not built.
 - Sharing, organization keys, attachments, and recovery kits are specified but not implemented. Import/export is implemented for logins.
 - Classic Bitwarden clients can still use a classic account on the same server, but Bearwarden does not migrate or read legacy ciphers from another client yet.

@@ -8,6 +8,16 @@ All notable changes to Bearwarden are documented here. The format follows
 
 ### Added
 
+- Chromium Manifest V3 popup extension (`extension/`) on the shared Rust/WASM
+  core: offline vault create/unlock/CRUD/search, site-aware autofill injected on
+  demand into the active tab with `activeTab` (no host permissions), live TOTP,
+  password/passphrase generator, encrypted backup export/restore, 1/5/15/30
+  minute auto-lock, erase vault, and light/dark themes.
+- Extension packaging and checks: `extension/package.json` + Vite build to
+  `extension/dist`, PNG icons, strict extension-page CSP with `wasm-unsafe-eval`
+  only, `scripts/test-extension.mjs` (8 offline checks), CI build/check step,
+  and `docs/extension.md`.
+
 - Browser server sync: Settings → Server sync registers a new account on an
   unmodified Vaultwarden server, pushes new/changed v2 blobs, pulls missing
   items, and disconnects. Tokens stay in memory and the master password is

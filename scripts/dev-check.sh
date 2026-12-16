@@ -33,6 +33,13 @@ if command -v node >/dev/null 2>&1 && command -v wasm-bindgen >/dev/null 2>&1; t
 	else
 		printf '    web build skipped (run npm install in web/ first)\n'
 	fi
+	if [ -d extension/node_modules ] && command -v npm >/dev/null 2>&1; then
+		printf '==> extension typecheck, build, and checks\n'
+		(cd extension && npm run build >/dev/null)
+		node ./scripts/test-extension.mjs >/dev/null
+	else
+		printf '    extension build skipped (run npm install in extension/ first)\n'
+	fi
 else
 	printf '==> wasm/web checks skipped (node or wasm-bindgen missing)\n'
 fi

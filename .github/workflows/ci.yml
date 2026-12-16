@@ -47,7 +47,7 @@ jobs:
 
 
   web:
-    name: web client and wasm
+    name: web client, extension, and wasm
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -69,10 +69,16 @@ jobs:
         with:
           node-version: "22"
           cache: npm
-          cache-dependency-path: web/package-lock.json
+          cache-dependency-path: |
+            web/package-lock.json
+            extension/package-lock.json
 
       - name: Install dependencies
         working-directory: web
+        run: npm ci --no-audit --no-fund
+
+      - name: Install extension dependencies
+        working-directory: extension
         run: npm ci --no-audit --no-fund
 
       - name: Build WASM
@@ -87,6 +93,13 @@ jobs:
       - name: Build web client
         working-directory: web
         run: npm run build
+
+      - name: Build extension
+        working-directory: extension
+        run: npm run build
+
+      - name: Extension checks
+        run: node ./scripts/test-extension.mjs
 
   deploy:
     name: deployment assets
