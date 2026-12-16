@@ -129,6 +129,10 @@ enum Command {
     Pull,
     /// Show the server profile and remote item counts.
     Server,
+    /// Change the master password (re-wraps the account key; items untouched).
+    ChangePassword,
+    /// Rotate the account key (re-wraps every item DEK; payloads unchanged).
+    RotateKey,
     /// Export logins as plaintext for migration. Requires --yes.
     Export {
         /// File to write, or `-` for stdout.
@@ -189,6 +193,8 @@ fn run() -> Result<()> {
         Command::Push => sync::cmd_push(&settings),
         Command::Pull => sync::cmd_pull(&settings),
         Command::Server => sync::cmd_status(&settings),
+        Command::ChangePassword => cmd_change_password(&settings),
+        Command::RotateKey => cmd_rotate_key(&settings),
         Command::Export {
             file,
             format,
@@ -246,6 +252,32 @@ fn cmd_status(settings: &Settings) -> Result<()> {
         short_fingerprint(account.identity_public().canonical_bytes()?.as_slice())
     );
     println!("Status:   unlocked");
+    Ok(())
+}
+
+/// Change the master password. The account key is unchanged; only the KDF
+/// parameters and wrapped account key are rotated. Items are untouched.
+fn cmd_change_password(settings: &Settings) -> Result<()> {
+    let mut store = load_store(settings)?;
+    let old_password = read_password(settings, "Current master password: ", false)?;
+    let new_password = read_password(settings, "New master password: ", true)?;
+    let new_kdf = KdfParams::generate()?;
+    let _unlocked = store.change_master_password(&old_password, &new_password, new_kdf)?;
+    save_store(settings, &store)?;
+    println!("Master password changed.");
+    println!("The vault now uses a new Argon2id salt and master-key wrapping.");
+    Ok(())
+}
+
+/// Rotate the account key. Every item DEK is re-wrapped under a fresh account
+/// key; item payloads are unchanged. The same master password continues to work.
+fn cmd_rotate_key(settings: &Settings) -> Result<()> {
+    let mut store = load_store(settings)?;
+    let password = read_password(settings, "Master password: ", false)?;
+    let _unlocked = store.rotate_account_key(&password)?;
+    save_store(settings, &store)?;
+    println!("Account key rotated.");
+    println!("Every item DEK was re-wrapped under a fresh account key; payloads are unchanged.");
     Ok(())
 }
 

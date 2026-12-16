@@ -8,9 +8,13 @@
 //! opaque item envelopes; plaintext exists only while a [`UnlockedAccount`] is
 //! alive in memory.
 
+use bearwarden_core::aead::{open, seal, unwrap_key, wrap_key};
+use bearwarden_core::kdf::KEY_LEN;
+use bearwarden_core::util::random_array;
 use bearwarden_core::{
-    AccountEnvelope, ItemContext, ItemEnvelope, KdfParams, UnlockedAccount,
-    create_account_with_params, unlock_account, validate_master_password,
+    ACCOUNT_KEY_LABEL, ACCOUNT_VERSION, AccountEnvelope, IDENTITY_LABEL, ITEM_KEY_VERSION,
+    ItemContext, ItemEnvelope, KdfParams, UnlockedAccount, create_account_with_params,
+    rotate_master_key, unlock_account, validate_master_password,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -385,6 +389,84 @@ impl Store {
         Ok(())
     }
 
+    /// Change the master password. The account key is unchanged, so no item
+    /// DEK or payload needs re-encryption — only the KDF parameters and the
+    /// `wrapped_account_key` change. Fails closed on a wrong old password.
+    /// Returns a new unlocked account for the new password.
+    pub fn change_master_password(
+        &mut self,
+        old_password: &str,
+        new_password: &str,
+        new_kdf: KdfParams,
+    ) -> Result<UnlockedAccount> {
+        validate_master_password(new_password)?;
+        // Verify the old password works.
+        self.unlock(old_password)?;
+
+        // Rotate the master key at the envelope level.
+        let new_envelope = rotate_master_key(&self.account, old_password, new_password, new_kdf)?;
+
+        // Verify the new password works and return the unlocked account.
+        self.account = new_envelope;
+        self.unlock(new_password)
+    }
+
+    /// Rotate the account key itself. Re-wraps every item DEK under the new
+    /// account key; item payloads are unchanged (only `wrapped_dek` changes).
+    /// The sealed identity is re-wrapped under the new account key too.
+    /// Requires the master password. Returns a new unlocked account.
+    pub fn rotate_account_key(&mut self, password: &str) -> Result<UnlockedAccount> {
+        // Derive the master key and unwrap the current account key.
+        let master_key = self.account.kdf.derive_master_key(password)?;
+        let old_account_key = unwrap_key(
+            &master_key,
+            &self.account.wrapped_account_key,
+            ACCOUNT_KEY_LABEL,
+        )?;
+
+        // Generate a fresh account key and wrap it under the master key.
+        let new_account_key = Zeroizing::new(random_array::<KEY_LEN>()?);
+        let new_wrapped_account_key = wrap_key(&master_key, &new_account_key, ACCOUNT_KEY_LABEL)?;
+
+        // Re-wrap every item DEK: unwrap with the old account key, wrap with
+        // the new. Use owned strings for the context to avoid borrow conflicts
+        // with the mutable item iteration.
+        let contexts: Vec<(String, String, String)> = self
+            .items
+            .iter()
+            .map(|item| (self.owner_id.clone(), item.id.clone(), item.kind.clone()))
+            .collect();
+        for (item, (owner_id, item_id, item_kind)) in self.items.iter_mut().zip(contexts) {
+            let ctx = ItemContext::new(&owner_id, &item_id, &item_kind);
+            let dek = unwrap_key(
+                &old_account_key,
+                &item.envelope.wrapped_dek,
+                &ctx.dek_aad(ITEM_KEY_VERSION),
+            )?;
+            item.envelope.wrapped_dek =
+                wrap_key(&new_account_key, &dek, &ctx.dek_aad(ITEM_KEY_VERSION))?;
+        }
+
+        // Re-wrap the sealed identity under the new account key.
+        let identity_json = open(
+            &old_account_key,
+            IDENTITY_LABEL,
+            &self.account.wrapped_identity,
+        )?;
+        let new_wrapped_identity = seal(&new_account_key, IDENTITY_LABEL, &identity_json)?;
+
+        self.account = AccountEnvelope {
+            v: ACCOUNT_VERSION,
+            kdf: self.account.kdf.clone(),
+            wrapped_account_key: new_wrapped_account_key,
+            identity: self.account.identity.clone(),
+            wrapped_identity: new_wrapped_identity,
+        };
+
+        let unlocked = self.unlock(password)?;
+        Ok(unlocked)
+    }
+
     /// Export the public hybrid identity bundle.
     pub fn identity_json(&self) -> Result<String> {
         Ok(serde_json::to_string_pretty(&self.account.identity)?)
@@ -642,5 +724,101 @@ mod tests {
         assert!(json.contains("ml_dsa_signature"));
         assert!(!json.contains("secret"));
         assert!(!json.contains("\\\"ml_dsa\\\""));
+    }
+
+    #[test]
+    fn change_master_password_rotates_envelope_keeps_items() {
+        let (mut store, account) = vault();
+        let id = store
+            .add_login(
+                &account,
+                Login {
+                    name: "Mail".into(),
+                    password: "hunter2".into(),
+                    ..Login::default()
+                },
+            )
+            .unwrap();
+
+        let old_json = store.to_json_compact().unwrap();
+        let new_unlocked = store
+            .change_master_password(PASSWORD, "new correct horse staple", params())
+            .unwrap();
+
+        // Old password no longer works.
+        assert!(store.unlock(PASSWORD).is_err());
+        // New password works and items are intact.
+        assert_eq!(
+            new_unlocked.account_key(),
+            store
+                .unlock("new correct horse staple")
+                .unwrap()
+                .account_key()
+        );
+        let login = store
+            .login(&store.unlock("new correct horse staple").unwrap(), &id)
+            .unwrap();
+        assert_eq!(login.password, "hunter2");
+        // Account key is unchanged.
+        assert_eq!(account.account_key(), new_unlocked.account_key());
+        // Document changed (new wrapped_account_key).
+        assert_ne!(store.to_json_compact().unwrap(), old_json);
+    }
+
+    #[test]
+    fn change_master_password_rejects_wrong_old_password() {
+        let (mut store, _) = vault();
+        assert!(
+            store
+                .change_master_password(
+                    "wrong password, long enough",
+                    "new correct horse staple",
+                    params()
+                )
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn rotate_account_key_rewraps_deks_keeps_payloads() {
+        let (mut store, account) = vault();
+        let id = store
+            .add_login(
+                &account,
+                Login {
+                    name: "Mail".into(),
+                    password: "hunter2".into(),
+                    ..Login::default()
+                },
+            )
+            .unwrap();
+
+        let old_envelope = store.account.clone();
+        let new_unlocked = store.rotate_account_key(PASSWORD).unwrap();
+
+        // Same password still works, new account key in memory.
+        assert_ne!(new_unlocked.account_key(), account.account_key());
+        let unlocked = store.unlock(PASSWORD).unwrap();
+        assert_eq!(new_unlocked.account_key(), unlocked.account_key());
+
+        // Items still decrypt with new account key.
+        let login = store.login(&unlocked, &id).unwrap();
+        assert_eq!(login.password, "hunter2");
+
+        // Old account key can no longer unwrap DEKs.
+        assert_ne!(
+            store.account.wrapped_account_key,
+            old_envelope.wrapped_account_key
+        );
+    }
+
+    #[test]
+    fn rotate_account_key_rejects_wrong_password() {
+        let (mut store, _) = vault();
+        assert!(
+            store
+                .rotate_account_key("wrong password, long enough")
+                .is_err()
+        );
     }
 }

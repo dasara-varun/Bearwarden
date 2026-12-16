@@ -13,6 +13,7 @@ import {
 	todayStamp,
 } from "@web/lib";
 import {
+	changePassword,
 	createVault,
 	initCore,
 	totpState,
@@ -342,6 +343,25 @@ export default function App() {
 		notify("Local vault erased", "info");
 	}
 
+	async function handleChangePassword(oldPassword: string, newPassword: string) {
+		if (!storeJson || !session) throw new Error("Vault is locked");
+		const nextJson = changePassword(
+			storeJson,
+			oldPassword,
+			newPassword,
+			meta?.mCost ?? 65536,
+			meta?.tCost ?? 3,
+			meta?.pCost ?? 4,
+		);
+		const next = unlockVault(nextJson, newPassword);
+		await saveVault(nextJson);
+		setStoreJson(nextJson);
+		const previous = sessionRef.current;
+		setSessionState(next);
+		previous?.free();
+		setRevision((current) => current + 1);
+	}
+
 	async function handleAutoLockChange(minutes: number) {
 		setAutoLockMinutes(minutes);
 		try {
@@ -621,6 +641,7 @@ export default function App() {
 							onLock={lock}
 							onRestore={handleRestoreBackup}
 							onDeleteVault={handleDeleteVault}
+							onChangePassword={handleChangePassword}
 							notify={notify}
 						/>
 					)}
@@ -1392,6 +1413,7 @@ function SettingsPanel({
 	onLock,
 	onRestore,
 	onDeleteVault,
+	onChangePassword,
 	notify,
 }: {
 	meta: VaultMeta | null;
@@ -1401,12 +1423,19 @@ function SettingsPanel({
 	onLock: () => void;
 	onRestore: (json: string, password: string, fileName: string) => Promise<void>;
 	onDeleteVault: () => Promise<void>;
+	onChangePassword: (oldPassword: string, newPassword: string) => Promise<void>;
 	notify: Notify;
 }) {
 	const [restoreOpen, setRestoreOpen] = useState(false);
 	const [deleteOpen, setDeleteOpen] = useState(false);
 	const [deleteConfirm, setDeleteConfirm] = useState("");
 	const [deleting, setDeleting] = useState(false);
+	const [changePasswordOpen, setChangePasswordOpen] = useState(false);
+	const [changeOldPassword, setChangeOldPassword] = useState("");
+	const [changeNewPassword, setChangeNewPassword] = useState("");
+	const [changeConfirmPassword, setChangeConfirmPassword] = useState("");
+	const [changingPassword, setChangingPassword] = useState(false);
+	const [changeError, setChangeError] = useState<string | null>(null);
 
 	function exportBackup() {
 		if (!storeJson) {
@@ -1428,6 +1457,31 @@ function SettingsPanel({
 			await onDeleteVault();
 		} finally {
 			setDeleting(false);
+		}
+	}
+
+	async function runChangePassword() {
+		setChangeError(null);
+		if (changeNewPassword.length < 12) {
+			setChangeError("Use a master password with at least 12 characters.");
+			return;
+		}
+		if (changeNewPassword !== changeConfirmPassword) {
+			setChangeError("The new master passwords do not match.");
+			return;
+		}
+		setChangingPassword(true);
+		try {
+			await onChangePassword(changeOldPassword, changeNewPassword);
+			setChangeOldPassword("");
+			setChangeNewPassword("");
+			setChangeConfirmPassword("");
+			setChangePasswordOpen(false);
+			notify("Master password changed — the vault was re-wrapped with a new key.", "ok");
+		} catch (cause) {
+			setChangeError(cause instanceof Error ? cause.message : "Could not change the master password.");
+		} finally {
+			setChangingPassword(false);
 		}
 	}
 
@@ -1462,6 +1516,25 @@ function SettingsPanel({
 					</div>
 					<button type="button" className="btn btn-secondary btn-sm" onClick={onLock}>
 						<Icon name="lock" size={15} /> Lock
+					</button>
+				</div>
+				<div className="settings-row">
+					<div>
+						<strong>Change master password</strong>
+						<p>Re-wraps the account key with a new master password. Items are not re-encrypted.</p>
+					</div>
+					<button
+						type="button"
+						className="btn btn-secondary btn-sm"
+						onClick={() => {
+							setChangeOldPassword("");
+							setChangeNewPassword("");
+							setChangeConfirmPassword("");
+							setChangeError(null);
+							setChangePasswordOpen(true);
+						}}
+					>
+						<Icon name="key" size={15} /> Change…
 					</button>
 				</div>
 			</div>
@@ -1562,6 +1635,74 @@ function SettingsPanel({
 					</div>
 				)}
 			</div>
+
+			{changePasswordOpen ? (
+				<div className="card settings-card">
+					<div className="panel-heading">
+						<h2>Change master password</h2>
+						<p>This re-wraps your account key with a new master password. Items are not re-encrypted.</p>
+					</div>
+					<div className="form-stack">
+						{changeError ? (
+							<p className="form-error" role="alert">
+								{changeError}
+							</p>
+						) : null}
+						<input
+							id="change-old-password"
+							type="password"
+							value={changeOldPassword}
+							onChange={(event) => setChangeOldPassword(event.target.value)}
+							placeholder="Current master password"
+							autoComplete="current-password"
+							disabled={changingPassword}
+							autoFocus
+						/>
+						<input
+							id="change-new-password"
+							type="password"
+							value={changeNewPassword}
+							onChange={(event) => setChangeNewPassword(event.target.value)}
+							placeholder="New master password (12+ characters)"
+							autoComplete="new-password"
+							disabled={changingPassword}
+						/>
+						<input
+							id="change-confirm-password"
+							type="password"
+							value={changeConfirmPassword}
+							onChange={(event) => setChangeConfirmPassword(event.target.value)}
+							placeholder="Confirm new master password"
+							autoComplete="new-password"
+							disabled={changingPassword}
+						/>
+						<div className="confirm-actions">
+							<button
+								type="button"
+								className="btn btn-secondary btn-sm"
+								onClick={() => setChangePasswordOpen(false)}
+								disabled={changingPassword}
+							>
+								Cancel
+							</button>
+							<button
+								type="button"
+								className="btn btn-primary btn-sm"
+								onClick={() => void runChangePassword()}
+								disabled={
+									changingPassword ||
+									!changeOldPassword ||
+									!changeNewPassword ||
+									!changeConfirmPassword
+								}
+							>
+								{changingPassword ? <Spinner label="Changing" /> : <Icon name="key" size={14} />}
+								{changingPassword ? "Changing…" : "Change password"}
+							</button>
+						</div>
+					</div>
+				</div>
+			) : null}
 
 			<div className="panel-heading">
 				<h2>About</h2>

@@ -35,6 +35,7 @@ import { VaultScreen } from "./VaultScreen";
 import { Welcome } from "./Welcome";
 import {
 	authHash,
+	changePassword,
 	createVault,
 	initCore,
 	registrationKeys,
@@ -494,6 +495,24 @@ export default function App() {
 		notify("Vault deleted from this browser", "info");
 	}
 
+	async function handleChangePassword(oldPassword: string, newPassword: string) {
+		if (!session || !storeJson || !meta) throw new Error("Vault is locked");
+		const nextJson = changePassword(
+			storeJson,
+			oldPassword,
+			newPassword,
+			meta.mCost,
+			meta.tCost,
+			meta.pCost,
+		);
+		const next = unlockVault(nextJson, newPassword);
+		await saveVault(nextJson);
+		setStoreJson(nextJson);
+		session.free();
+		setSession(next);
+		setRevision((current) => current + 1);
+	}
+
 	return (
 		<>
 			{status === "loading" ? (
@@ -577,6 +596,7 @@ export default function App() {
 					onSyncPull={handleSyncPull}
 					onSyncDisconnect={handleSyncDisconnect}
 					onClose={() => setShowSettings(false)}
+					onChangeMasterPassword={handleChangePassword}
 					notify={notify}
 				/>
 			) : null}

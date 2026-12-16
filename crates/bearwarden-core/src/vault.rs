@@ -15,8 +15,8 @@ pub const ACCOUNT_VERSION: u8 = 2;
 pub const ITEM_VERSION: u8 = 2;
 pub const ITEM_KEY_VERSION: u32 = 1;
 
-const ACCOUNT_KEY_LABEL: &[u8] = b"bearwarden/v2/account-key";
-const IDENTITY_LABEL: &[u8] = b"bearwarden/v2/identity-secret";
+pub const ACCOUNT_KEY_LABEL: &[u8] = b"bearwarden/v2/account-key";
+pub const IDENTITY_LABEL: &[u8] = b"bearwarden/v2/identity-secret";
 const ITEM_LABEL: &[u8] = b"bearwarden/v2/item";
 const ITEM_DEK_LABEL: &[u8] = b"bearwarden/v2/item-dek";
 
@@ -200,7 +200,15 @@ pub struct ItemContext<'a> {
     pub item_type: &'a str,
 }
 
-impl ItemContext<'_> {
+impl<'a> ItemContext<'a> {
+    pub fn new(owner_id: &'a str, item_id: &'a str, item_type: &'a str) -> Self {
+        Self {
+            owner_id,
+            item_id,
+            item_type,
+        }
+    }
+
     fn payload_aad(&self, key_version: u32) -> Vec<u8> {
         aad(
             ITEM_LABEL,
@@ -213,7 +221,7 @@ impl ItemContext<'_> {
         )
     }
 
-    fn dek_aad(&self, key_version: u32) -> Vec<u8> {
+    pub fn dek_aad(&self, key_version: u32) -> Vec<u8> {
         aad(
             ITEM_DEK_LABEL,
             &[
@@ -299,6 +307,107 @@ pub fn decrypt_item(
     )
 }
 
+/// Rotate the master key that wraps the account key.
+///
+/// The account key itself is unchanged, so no item DEK or payload needs
+/// re-encryption. Only the KDF parameters and `wrapped_account_key` change.
+/// Returns a new envelope that unlocks with `new_password`. Fails closed on a
+/// wrong old password or any tampering.
+pub fn rotate_master_key(
+    envelope: &AccountEnvelope,
+    old_password: &str,
+    new_password: &str,
+    new_kdf: KdfParams,
+) -> Result<AccountEnvelope> {
+    // Verify the old password and recover the account key.
+    let unlocked = unlock_account(envelope, old_password)?;
+    let account_key = *unlocked.account_key();
+
+    // Derive the new master key from the new password and new KDF params.
+    let new_master_key = new_kdf.derive_master_key(new_password)?;
+
+    // Re-wrap the same account key under the new master key.
+    let new_wrapped_account_key = wrap_key(&new_master_key, &account_key, ACCOUNT_KEY_LABEL)?;
+
+    Ok(AccountEnvelope {
+        v: ACCOUNT_VERSION,
+        kdf: new_kdf,
+        wrapped_account_key: new_wrapped_account_key,
+        identity: envelope.identity.clone(),
+        wrapped_identity: envelope.wrapped_identity.clone(),
+    })
+}
+
+/// Rotate the account key itself.
+///
+/// Generates a fresh account key, re-wraps every item DEK under it (item
+/// payloads are untouched; only `wrapped_dek` changes), and wraps the new
+/// account key under the master key derived from `password`. The sealed
+/// identity is re-wrapped under the new account key too. Returns the new
+/// account key in memory so callers can continue operating without re-unlocking.
+pub fn rotate_account_key(
+    envelope: &AccountEnvelope,
+    items: &mut [ItemEnvelopeRef<'_>],
+    password: &str,
+) -> Result<(AccountEnvelope, Zeroizing<[u8; KEY_LEN]>)> {
+    // Derive the master key and unwrap the current account key.
+    let master_key = envelope.kdf.derive_master_key(password)?;
+    let old_account_key = unwrap_key(
+        &master_key,
+        &envelope.wrapped_account_key,
+        ACCOUNT_KEY_LABEL,
+    )?;
+
+    // Generate a fresh account key and wrap it under the master key.
+    let new_account_key = Zeroizing::new(random_array::<KEY_LEN>()?);
+    let new_wrapped_account_key = wrap_key(&master_key, &new_account_key, ACCOUNT_KEY_LABEL)?;
+
+    // Re-wrap every item DEK: unwrap with the old account key, wrap with the new.
+    for item in items.iter_mut() {
+        let ctx = item.context();
+        let dek = unwrap_key(
+            &old_account_key,
+            &item.envelope.wrapped_dek,
+            &ctx.dek_aad(ITEM_KEY_VERSION),
+        )?;
+        item.envelope.wrapped_dek =
+            wrap_key(&new_account_key, &dek, &ctx.dek_aad(ITEM_KEY_VERSION))?;
+    }
+
+    // Re-wrap the sealed identity under the new account key so unlock still works.
+    let identity_json = open(&old_account_key, IDENTITY_LABEL, &envelope.wrapped_identity)?;
+    let new_wrapped_identity = seal(&new_account_key, IDENTITY_LABEL, &identity_json)?;
+
+    let new_envelope = AccountEnvelope {
+        v: ACCOUNT_VERSION,
+        kdf: envelope.kdf.clone(),
+        wrapped_account_key: new_wrapped_account_key,
+        identity: envelope.identity.clone(),
+        wrapped_identity: new_wrapped_identity,
+    };
+
+    Ok((new_envelope, new_account_key))
+}
+
+/// A mutable reference to an item envelope plus its AAD context, used by
+/// `rotate_account_key` without coupling vault.rs to store.rs types.
+pub struct ItemEnvelopeRef<'a> {
+    pub context: ItemContext<'a>,
+    pub envelope: &'a mut ItemEnvelope,
+}
+
+impl<'a> ItemEnvelopeRef<'a> {
+    pub fn context(&self) -> ItemContext<'a> {
+        self.context
+    }
+}
+
+impl<'a> From<(&'a mut ItemEnvelope, ItemContext<'a>)> for ItemEnvelopeRef<'a> {
+    fn from((envelope, context): (&'a mut ItemEnvelope, ItemContext<'a>)) -> Self {
+        Self { context, envelope }
+    }
+}
+
 /// A convenience wrapper used by tests and future migration code to prove that
 /// the item format is fully deterministic given fixed key material.
 #[cfg(test)]
@@ -313,9 +422,14 @@ pub(crate) fn item_context() -> ItemContext<'static> {
 #[cfg(test)]
 mod tests {
     use super::{
-        ItemContext, create_account, decrypt_item, encrypt_item, item_context, unlock_account,
+        ItemContext, ItemEnvelope, ItemEnvelopeRef, create_account, decrypt_item, encrypt_item,
+        item_context, rotate_account_key, rotate_master_key, unlock_account,
     };
+    use crate::aead::unwrap_key;
     use crate::error::Error;
+    use crate::kdf::KdfParams;
+    use crate::util::b64_encode;
+    use crate::vault::ITEM_KEY_VERSION;
 
     const PASSWORD: &str = "correct horse battery staple";
 
@@ -389,5 +503,127 @@ mod tests {
         let json = String::from_utf8(account.envelope.to_json().unwrap()).unwrap();
         assert!(!json.contains(PASSWORD));
         assert!(!json.contains("correct horse"));
+    }
+
+    #[test]
+    fn rotate_master_key_changes_envelope_but_not_account_key() {
+        let account = create_account(PASSWORD).unwrap();
+        let old_account_key = account.unlocked.account_key().clone();
+
+        let new_kdf = KdfParams {
+            salt: b64_encode(b"newsaltnewsalt12"),
+            m_cost: 32 * 1024,
+            t_cost: 2,
+            p_cost: 2,
+            ..KdfParams::default()
+        };
+
+        let new_envelope = rotate_master_key(
+            &account.envelope,
+            PASSWORD,
+            "new correct horse staple",
+            new_kdf.clone(),
+        )
+        .unwrap();
+
+        // Old password no longer works.
+        assert!(unlock_account(&new_envelope, PASSWORD).is_err());
+        // New password works and yields the same account key.
+        let unlocked = unlock_account(&new_envelope, "new correct horse staple").unwrap();
+        assert_eq!(&old_account_key[..], unlocked.account_key().as_ref());
+        assert_eq!(new_envelope.kdf.m_cost, new_kdf.m_cost);
+        assert_ne!(
+            new_envelope.wrapped_account_key,
+            account.envelope.wrapped_account_key
+        );
+        assert_eq!(
+            new_envelope.wrapped_identity,
+            account.envelope.wrapped_identity
+        );
+    }
+
+    #[test]
+    fn rotate_master_key_rejects_wrong_old_password() {
+        let account = create_account(PASSWORD).unwrap();
+        let new_kdf = KdfParams {
+            salt: b64_encode(b"newsaltnewsalt12"),
+            ..KdfParams::default()
+        };
+        assert!(
+            rotate_master_key(
+                &account.envelope,
+                "wrong password, long enough",
+                "new correct horse staple",
+                new_kdf,
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn rotate_account_key_rewraps_deks_keeps_payloads() {
+        let account = create_account(PASSWORD).unwrap();
+        let ctx = item_context();
+
+        // Create two items under the account key.
+        let mut envelopes: Vec<ItemEnvelope> = vec![
+            encrypt_item(account.unlocked.account_key(), &ctx, b"payload-one").unwrap(),
+            encrypt_item(
+                account.unlocked.account_key(),
+                &ItemContext {
+                    item_id: "item-2",
+                    ..ctx
+                },
+                b"payload-two",
+            )
+            .unwrap(),
+        ];
+
+        let mut refs: Vec<ItemEnvelopeRef> = envelopes
+            .iter_mut()
+            .zip([
+                ItemContext {
+                    item_id: "item-1",
+                    ..ctx
+                },
+                ItemContext {
+                    item_id: "item-2",
+                    ..ctx
+                },
+            ])
+            .map(|(envelope, context)| ItemEnvelopeRef { context, envelope })
+            .collect();
+
+        let (new_envelope, _new_account_key) =
+            rotate_account_key(&account.envelope, &mut refs, PASSWORD).unwrap();
+
+        // New envelope unlocks with the same password.
+        let unlocked = unlock_account(&new_envelope, PASSWORD).unwrap();
+
+        // Every DEK now unwraps under the new account key, and payloads decrypt.
+        for item_ref in &refs {
+            let dek = unwrap_key(
+                unlocked.account_key(),
+                &item_ref.envelope.wrapped_dek,
+                &item_ref.context.dek_aad(ITEM_KEY_VERSION),
+            )
+            .unwrap();
+            let plaintext =
+                decrypt_item(unlocked.account_key(), &item_ref.context, item_ref.envelope).unwrap();
+            assert!(plaintext == b"payload-one" || plaintext == b"payload-two");
+            let _ = dek;
+        }
+
+        // Old account key can no longer unwrap the DEKs.
+        for item_ref in &refs {
+            assert!(
+                unwrap_key(
+                    account.unlocked.account_key(),
+                    &item_ref.envelope.wrapped_dek,
+                    &item_ref.context.dek_aad(ITEM_KEY_VERSION),
+                )
+                .is_err()
+            );
+        }
     }
 }

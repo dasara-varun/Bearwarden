@@ -11,23 +11,7 @@ import type { Theme } from "./storage";
 import { coreVersion } from "./wasm";
 import type { ExportFormat, ImportReport, VaultMeta } from "./wasm";
 
-export function Settings({
-	meta,
-	theme,
-	onTheme,
-	onLock,
-	onReset,
-	onExport,
-	onExportVault,
-	onImport,
-	sync,
-	onSyncRegister,
-	onSyncPush,
-	onSyncPull,
-	onSyncDisconnect,
-	onClose,
-	notify,
-}: {
+interface SettingsProps {
 	meta: VaultMeta | null;
 	theme: Theme;
 	onTheme: (theme: Theme) => void;
@@ -43,7 +27,28 @@ export function Settings({
 	onSyncDisconnect: () => Promise<void>;
 	onClose: () => void;
 	notify: (message: string, tone?: ToastTone) => void;
-}) {
+	onChangeMasterPassword: (oldPassword: string, newPassword: string) => Promise<void>;
+}
+
+export function Settings(props: SettingsProps) {
+	const {
+		meta,
+		theme,
+		onTheme,
+		onLock,
+		onReset,
+		onExport,
+		onExportVault,
+		onImport,
+		sync,
+		onSyncRegister,
+		onSyncPush,
+		onSyncPull,
+		onSyncDisconnect,
+		onClose,
+		notify,
+		onChangeMasterPassword,
+	} = props;
 	const [exportFormat, setExportFormat] = useState<ExportFormat>("bitwarden");
 	const [backingUp, setBackingUp] = useState(false);
 	const [exportConfirm, setExportConfirm] = useState("");
@@ -56,6 +61,12 @@ export function Settings({
 	const [error, setError] = useState<string | null>(null);
 	const [deleteConfirm, setDeleteConfirm] = useState("");
 	const [deleting, setDeleting] = useState(false);
+	const [changePasswordOpen, setChangePasswordOpen] = useState(false);
+	const [changeOldPassword, setChangeOldPassword] = useState("");
+	const [changeNewPassword, setChangeNewPassword] = useState("");
+	const [changeConfirmPassword, setChangeConfirmPassword] = useState("");
+	const [changingPassword, setChangingPassword] = useState(false);
+	const [changeError, setChangeError] = useState<string | null>(null);
 
 	async function readFile(event: ChangeEvent<HTMLInputElement>) {
 		const file = event.target.files?.[0];
@@ -140,6 +151,31 @@ export function Settings({
 		}
 	}
 
+	async function runChangePassword() {
+		setChangeError(null);
+		if (changeNewPassword.length < 12) {
+			setChangeError("Use a master password with at least 12 characters.");
+			return;
+		}
+		if (changeNewPassword !== changeConfirmPassword) {
+			setChangeError("The new master passwords do not match.");
+			return;
+		}
+		setChangingPassword(true);
+		try {
+			await onChangeMasterPassword(changeOldPassword, changeNewPassword);
+			setChangeOldPassword("");
+			setChangeNewPassword("");
+			setChangeConfirmPassword("");
+			setChangePasswordOpen(false);
+			notify("Master password changed — the vault was re-wrapped with a new key.", "ok");
+		} catch (cause) {
+			setChangeError(cause instanceof Error ? cause.message : "Could not change the master password.");
+		} finally {
+			setChangingPassword(false);
+		}
+	}
+
 	return (
 		<Dialog title="Settings" onClose={onClose} size="wide">
 			<div className="settings">
@@ -178,6 +214,19 @@ export function Settings({
 					<div className="settings-row">
 						<button type="button" className="btn btn-secondary" onClick={onLock}>
 							<Icon name="lock" size={16} /> Lock now
+						</button>
+						<button
+							type="button"
+							className="btn btn-secondary"
+							onClick={() => {
+								setChangeOldPassword("");
+								setChangeNewPassword("");
+								setChangeConfirmPassword("");
+								setChangeError(null);
+								setChangePasswordOpen(true);
+							}}
+						>
+							<Icon name="key" size={16} /> Change master password
 						</button>
 						<button
 							type="button"
@@ -331,6 +380,65 @@ export function Settings({
 					<p className="form-error" role="alert">
 						{error}
 					</p>
+				) : null}
+
+				{changePasswordOpen ? (
+					<Dialog
+						title="Change master password"
+						onClose={() => setChangePasswordOpen(false)}
+						size="narrow"
+					>
+						<div className="form-stack">
+							<p className="hint">
+								This re-wraps your account key with a new master key. Your items are
+								not re-encrypted; only the key-encryption key changes.
+							</p>
+							{changeError ? (
+								<p className="form-error" role="alert">
+									{changeError}
+								</p>
+							) : null}
+							<input
+								type="password"
+								value={changeOldPassword}
+								onChange={(event) => setChangeOldPassword(event.target.value)}
+								placeholder="Current master password"
+								autoComplete="current-password"
+								disabled={changingPassword}
+								autoFocus
+							/>
+							<input
+								type="password"
+								value={changeNewPassword}
+								onChange={(event) => setChangeNewPassword(event.target.value)}
+								placeholder="New master password (12+ characters)"
+								autoComplete="new-password"
+								disabled={changingPassword}
+							/>
+							<input
+								type="password"
+								value={changeConfirmPassword}
+								onChange={(event) => setChangeConfirmPassword(event.target.value)}
+								placeholder="Confirm new master password"
+								autoComplete="new-password"
+								disabled={changingPassword}
+							/>
+							<div className="dialog-actions">
+								<button type="button" className="btn btn-secondary" onClick={() => setChangePasswordOpen(false)} disabled={changingPassword}>
+									Cancel
+								</button>
+								<button
+									type="button"
+									className="btn btn-primary"
+									onClick={() => void runChangePassword()}
+									disabled={changingPassword || !changeOldPassword || !changeNewPassword || !changeConfirmPassword}
+								>
+									{changingPassword ? <Spinner label="Changing password" /> : <Icon name="key" size={16} />}
+									{changingPassword ? "Changing…" : "Change password"}
+								</button>
+							</div>
+						</div>
+					</Dialog>
 				) : null}
 
 				<section className="settings-section danger-zone">

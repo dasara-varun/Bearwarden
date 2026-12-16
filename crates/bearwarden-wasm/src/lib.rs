@@ -134,6 +134,45 @@ pub fn core_version() -> String {
     env!("CARGO_PKG_VERSION").to_owned()
 }
 
+/// Change the master password of a vault document.
+///
+/// Returns a new encrypted vault document that unlocks with `new_password`.
+/// Items are untouched because the account key is unchanged.
+#[wasm_bindgen(js_name = changePassword)]
+pub fn change_password(
+    store_json: &str,
+    old_password: &str,
+    new_password: &str,
+    m_cost: u32,
+    t_cost: u32,
+    p_cost: u32,
+) -> Result<String, JsError> {
+    let mut store = Store::from_json_str(store_json).map_err(js_err)?;
+    let new_kdf = KdfParams {
+        m_cost,
+        t_cost,
+        p_cost,
+        ..store.account.kdf.clone()
+    };
+    new_kdf.validate().map_err(js_err)?;
+    let _unlocked = store
+        .change_master_password(old_password, new_password, new_kdf)
+        .map_err(js_err)?;
+    store.to_json_compact().map_err(js_err)
+}
+
+/// Rotate the account key of a vault document.
+///
+/// Re-wraps every item DEK under a fresh account key; item payloads are
+/// unchanged. Returns a new encrypted vault document that unlocks with the
+/// same `password`.
+#[wasm_bindgen(js_name = rotateAccountKey)]
+pub fn rotate_account_key_js(store_json: &str, password: &str) -> Result<String, JsError> {
+    let mut store = Store::from_json_str(store_json).map_err(js_err)?;
+    let _unlocked = store.rotate_account_key(password).map_err(js_err)?;
+    store.to_json_compact().map_err(js_err)
+}
+
 /// An unlocked vault held in browser memory. Dropping it drops the account key.
 #[wasm_bindgen]
 pub struct Session {

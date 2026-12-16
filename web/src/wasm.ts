@@ -106,4 +106,21 @@ export function vaultFromAccountKey(accountKey: string, ownerId: string): string
 	return core.vaultFromAccountKey(accountKey, ownerId);
 }
 
+/** Change the master password; returns a new vault document. */
+export function changePassword(
+	storeJson: string,
+	oldPassword: string,
+	newPassword: string,
+	mCost: number,
+	tCost: number,
+	pCost: number,
+): string {
+	return core.changePassword(storeJson, oldPassword, newPassword, mCost, tCost, pCost);
+}
+
+/** Rotate the account key; returns a new vault document. Same password. */
+export function rotateAccountKey(storeJson: string, password: string): string {
+	return core.rotateAccountKey(storeJson, password);
+}
+
 export type { PullReport };
