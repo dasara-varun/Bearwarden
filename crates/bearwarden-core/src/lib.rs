@@ -42,9 +42,11 @@ pub use kdf::{KdfParams, MIN_MASTER_PASSWORD_CHARS, validate_master_password};
 pub use totp::{TotpAlgorithm, TotpConfig};
 pub use vault::{
     ACCOUNT_KEY_LABEL, ACCOUNT_VERSION, AccountEnvelope, IDENTITY_LABEL, ITEM_KEY_VERSION,
-    ITEM_VERSION, ItemContext, ItemEnvelope, ItemEnvelopeRef, NewAccount, UnlockedAccount,
-    create_account, create_account_with_params, decrypt_item, encrypt_item, rotate_account_key,
-    rotate_master_key, unlock_account,
+    ITEM_VERSION, ItemContext, ItemEnvelope, ItemEnvelopeRef, MemberWrap, NewAccount,
+    OrgKeyEnvelope, ShareContext, ShareEnvelope, UnlockedAccount, create_account,
+    create_account_with_params, add_org_member, create_org_key, decrypt_item,
+    decrypt_shared_item, encrypt_item, encrypt_shared_item, remove_org_member,
+    rotate_account_key, rotate_master_key, unwrap_org_key, unlock_account,
 };
 
 /// The current Bearwarden vault format version.

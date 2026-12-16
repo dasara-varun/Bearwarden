@@ -3,7 +3,7 @@
 
 use anyhow::{Context, Result, bail};
 use bearwarden_core::generator::{generate_passphrase, generate_password};
-use bearwarden_core::{KdfParams, TotpConfig};
+use bearwarden_core::{IdentityPublic, KdfParams, TotpConfig};
 use bearwarden_vault::{ExportFormat, ImportFormat, Login, Store, export, parse};
 use clap::{Parser, Subcommand};
 use std::fs::{self, OpenOptions};
@@ -133,6 +133,11 @@ enum Command {
     ChangePassword,
     /// Rotate the account key (re-wraps every item DEK; payloads unchanged).
     RotateKey,
+    /// Share items with other users through org keys.
+    Share {
+        #[command(subcommand)]
+        command: ShareCommand,
+    },
     /// Export logins as plaintext for migration. Requires --yes.
     Export {
         /// File to write, or `-` for stdout.
@@ -146,6 +151,46 @@ enum Command {
         /// Replace an existing file.
         #[arg(long)]
         force: bool,
+    },
+}
+
+/// Share items with other users through org keys.
+#[derive(Subcommand, Debug)]
+enum ShareCommand {
+    /// Create a new org key wrapped to member identities.
+    Create {
+        /// Path to a file containing member identity JSON (one per line).
+        members: PathBuf,
+    },
+    /// List org keys and their member counts.
+    ListOrgs,
+    /// Add a member to an org key.
+    AddMember {
+        /// Org key index (from `share list-orgs`).
+        #[arg(long)]
+        org: usize,
+        /// Path to a file containing the member identity JSON.
+        member: PathBuf,
+    },
+    /// Share a login item under an org key.
+    ShareItem {
+        /// Item name (case-insensitive).
+        item: String,
+        /// Org key index (from `share list-orgs`).
+        #[arg(long)]
+        org: usize,
+    },
+    /// List shared items.
+    ListShares,
+    /// Decrypt a shared item.
+    DecryptShare {
+        /// Shared item id.
+        id: String,
+    },
+    /// Stop sharing an item.
+    Unshare {
+        /// Shared item id.
+        id: String,
     },
 }
 
@@ -195,6 +240,7 @@ fn run() -> Result<()> {
         Command::Server => sync::cmd_status(&settings),
         Command::ChangePassword => cmd_change_password(&settings),
         Command::RotateKey => cmd_rotate_key(&settings),
+        Command::Share { command } => cmd_share(&settings, command),
         Command::Export {
             file,
             format,
@@ -278,6 +324,120 @@ fn cmd_rotate_key(settings: &Settings) -> Result<()> {
     save_store(settings, &store)?;
     println!("Account key rotated.");
     println!("Every item DEK was re-wrapped under a fresh account key; payloads are unchanged.");
+    Ok(())
+}
+
+/// Share command handler.
+fn cmd_share(settings: &Settings, command: ShareCommand) -> Result<()> {
+    match command {
+        ShareCommand::Create { members } => cmd_share_create(settings, &members),
+        ShareCommand::ListOrgs => cmd_share_list_orgs(settings),
+        ShareCommand::AddMember { org, member } => {
+            cmd_share_add_member(settings, org, &member)
+        }
+        ShareCommand::ShareItem { item, org } => {
+            cmd_share_share_item(settings, &item, org)
+        }
+        ShareCommand::ListShares => cmd_share_list_shares(settings),
+        ShareCommand::DecryptShare { id } => cmd_share_decrypt(settings, &id),
+        ShareCommand::Unshare { id } => cmd_share_unshare(settings, &id),
+    }
+}
+
+fn read_identity_public(path: &Path) -> Result<IdentityPublic> {
+    let text = std::fs::read_to_string(path)
+        .with_context(|| format!("reading {}", path.display()))?;
+    let public: IdentityPublic = serde_json::from_str(&text)
+        .with_context(|| format!("parsing {} as identity JSON", path.display()))?;
+    Ok(public)
+}
+
+fn cmd_share_create(settings: &Settings, members_path: &Path) -> Result<()> {
+    let mut store = load_store(settings)?;
+    let password = read_password(settings, "Master password: ", false)?;
+    let account = store.unlock(&password)?;
+
+    let text = std::fs::read_to_string(members_path)
+        .with_context(|| format!("reading {}", members_path.display()))?;
+    let member_publics: Vec<IdentityPublic> = text
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| read_identity_public(Path::new(l)))
+        .collect::<Result<_>>()?;
+
+    let _org_key_id = store.create_org_key(&account, &member_publics)?;
+    save_store(settings, &store)?;
+    println!(
+        "Org key created with {} member(s).",
+        member_publics.len()
+    );
+    Ok(())
+}
+
+fn cmd_share_list_orgs(settings: &Settings) -> Result<()> {
+    let store = load_store(settings)?;
+    if store.org_keys.is_empty() {
+        println!("No org keys yet.");
+        return Ok(());
+    }
+    for (i, org_key) in store.org_keys.iter().enumerate() {
+        println!("{i}: {} member(s)", org_key.members.len());
+    }
+    Ok(())
+}
+
+fn cmd_share_add_member(settings: &Settings, org_index: usize, member_path: &Path) -> Result<()> {
+    let mut store = load_store(settings)?;
+    let password = read_password(settings, "Master password: ", false)?;
+    let account = store.unlock(&password)?;
+
+    let member = read_identity_public(member_path)?;
+    store.add_org_member(&account, org_index, &member)?;
+    save_store(settings, &store)?;
+    println!("Member added to org key {org_index}.");
+    Ok(())
+}
+
+fn cmd_share_share_item(settings: &Settings, item_name: &str, org_index: usize) -> Result<()> {
+    let mut store = load_store(settings)?;
+    let password = read_password(settings, "Master password: ", false)?;
+    let account = store.unlock(&password)?;
+
+    // Find item by name.
+    let (item_id, _) = store.find_login(&account, item_name)?;
+    let shared_id = store.share_item(&account, &item_id, org_index)?;
+    save_store(settings, &store)?;
+    println!("Item '{item_name}' shared as {shared_id}.");
+    Ok(())
+}
+
+fn cmd_share_list_shares(settings: &Settings) -> Result<()> {
+    let store = load_store(settings)?;
+    let shares = store.list_shared_items();
+    if shares.is_empty() {
+        println!("No shared items.");
+        return Ok(());
+    }
+    for (id, org_key_id) in shares {
+        println!("{id} (org key: {org_key_id})");
+    }
+    Ok(())
+}
+
+fn cmd_share_decrypt(settings: &Settings, shared_id: &str) -> Result<()> {
+    let store = load_store(settings)?;
+    let password = read_password(settings, "Master password: ", false)?;
+    let account = store.unlock(&password)?;
+    let value = store.decrypt_shared_item(&account, shared_id)?;
+    println!("{}", serde_json::to_string_pretty(&value)?);
+    Ok(())
+}
+
+fn cmd_share_unshare(settings: &Settings, shared_id: &str) -> Result<()> {
+    let mut store = load_store(settings)?;
+    store.unshare_item(shared_id)?;
+    save_store(settings, &store)?;
+    println!("Item {shared_id} unshared.");
     Ok(())
 }
 
