@@ -21,6 +21,7 @@ export function VaultScreen({
 	onLock,
 	onSettings,
 	onGenerator,
+	onHealth,
 	notify,
 }: {
 	items: LoginSummary[];
@@ -36,6 +37,7 @@ export function VaultScreen({
 	onLock: () => void;
 	onSettings: () => void;
 	onGenerator: () => void;
+	onHealth: () => void;
 	notify: (message: string, tone?: ToastTone) => void;
 }) {
 	const [query, setQuery] = useState("");
@@ -170,7 +172,11 @@ export function VaultScreen({
 								<Icon name="check" size={14} /> All items readable
 							</span>
 						)}
-						<span className="sidebar-hint">AES-256-GCM · v2 envelopes</span>
+						<span className="sidebar-hint">
+							<button type="button" className="health-link-btn" onClick={onHealth}>
+								<Icon name="shield" size={13} /> Password health
+							</button>
+						</span>
 					</footer>
 				</aside>
 

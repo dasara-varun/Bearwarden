@@ -1,0 +1,46 @@
+#cloud-config
+# Starter cloud-init for a single-node Bearwarden host (Ubuntu 24.04).
+# Provisioning runs as root via cloud-init; replace the placeholder repository
+# URL with your fork and point DNS at the server before the installer runs
+# Caddy's ACME challenge.
+
+package_update: true
+package_upgrade: false
+
+packages:
+  - git
+  - curl
+  - ca-certificates
+  - docker.io
+  - docker-compose-v2
+
+write_files:
+  - path: /usr/local/sbin/bearwarden-bootstrap.sh
+    permissions: "0700"
+    content: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+      exec > >(tee -a /var/log/bearwarden-bootstrap.log) 2>&1
+      export DEBIAN_FRONTEND=noninteractive
+      systemctl enable --now docker
+      if [ ! -d /opt/bearwarden-src/.git ]; then
+        git clone --depth 1 --branch "${ref}" "${repo_url}" /opt/bearwarden-src
+      fi
+      cd /opt/bearwarden-src
+      ./deploy/install.sh --domain "${domain}" --email "${acme_email}" --dir /opt/bearwarden
+%{ if install_control_plane }
+      mkdir -p /opt/bearwarden-control-plane
+      cat > /opt/bearwarden-control-plane/.env <<'ENVEOF'
+${control_plane_env}
+ENVEOF
+      chmod 600 /opt/bearwarden-control-plane/.env
+      cp -r /opt/bearwarden-src/services /opt/bearwarden-control-plane/services
+      cp /opt/bearwarden-src/deploy/docker-compose.control-plane.yml /opt/bearwarden-control-plane/docker-compose.yml
+      cd /opt/bearwarden-control-plane
+      sed -i 's#build: ./services/control-plane#build: ./services/control-plane#' docker-compose.yml
+      docker compose up -d --build
+%{ endif }
+
+runcmd:
+  - [ systemctl, enable, --now, docker ]
+  - [ /usr/local/sbin/bearwarden-bootstrap.sh ]

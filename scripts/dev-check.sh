@@ -30,6 +30,7 @@ if command -v node >/dev/null 2>&1 && command -v wasm-bindgen >/dev/null 2>&1; t
 	if [ -d web/node_modules ] && command -v npm >/dev/null 2>&1; then
 		printf '==> web typecheck and build\n'
 		(cd web && npm run build >/dev/null)
+		node ./scripts/test-health.mjs >/dev/null
 	else
 		printf '    web build skipped (run npm install in web/ first)\n'
 	fi

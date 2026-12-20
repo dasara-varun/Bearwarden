@@ -1,0 +1,473 @@
+openapi: 3.1.0
+info:
+  title: Bearwarden Cloud control-plane API
+  version: 0.1.0
+  description: |
+    Tenant, plan, usage, billing, export, and erasure API for the hosted
+    Bearwarden control plane (`services/control-plane/`). Vault ciphertext is
+    never accepted or returned here except as opaque blobs stored by the
+    Vaultwarden cell. All authenticated calls use a tenant API key returned once
+    at signup or rotation.
+  license:
+    name: AGPL-3.0-only
+    url: https://www.gnu.org/licenses/agpl-3.0.html
+servers:
+  - url: http://127.0.0.1:8787
+    description: Local development
+  - url: https://api.bearwarden.example
+    description: Production (deployment-specific)
+security:
+  - bearerApiKey: []
+paths:
+  /healthz:
+    get:
+      summary: Liveness probe
+      security: []
+      responses:
+        "200":
+          description: Process is alive
+          content:
+            application/json:
+              schema: { type: object, properties: { status: { type: string, const: ok } } }
+  /readyz:
+    get:
+      summary: Readiness probe
+      security: []
+      responses:
+        "200":
+          description: Service can serve requests
+        "503":
+          description: Database unavailable
+  /metrics:
+    get:
+      summary: Prometheus metrics
+      security: []
+      responses:
+        "200":
+          description: Prometheus text exposition format
+          content:
+            text/plain:
+              schema: { type: string }
+  /v1/plans:
+    get:
+      summary: Public plan catalog and storage add-on pricing
+      security: []
+      responses:
+        "200":
+          description: Plans and add-on pricing
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  plans:
+                    type: array
+                    items: { $ref: "#/components/schemas/Plan" }
+                  storageAddOn:
+                    type: object
+                    properties:
+                      blockGiB: { type: integer }
+                      monthlyUsdCents: { type: integer }
+  /v1/signup:
+    post:
+      summary: Create a Free tenant and return a one-time API key
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, slug]
+              properties:
+                email: { type: string, format: email }
+                slug:
+                  type: string
+                  pattern: "^[a-z0-9]([a-z0-9-]{1,38}[a-z0-9])$"
+      responses:
+        "201":
+          description: Tenant created; API key shown once
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tenant: { $ref: "#/components/schemas/Tenant" }
+                  apiKey: { type: string, pattern: "^bw_live_[0-9a-f]{48}$" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/me:
+    get:
+      summary: Tenant view with entitlements, usage, and endpoints
+      responses:
+        "200":
+          description: Current tenant summary
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /v1/entitlements:
+    get:
+      summary: Effective plan entitlements and usage
+      responses:
+        "200":
+          description: Entitlements
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Entitlements" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /v1/usage:
+    post:
+      summary: Report tenant storage usage and enforce quota
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [storageBytes]
+              properties:
+                storageBytes: { type: integer, minimum: 0 }
+      responses:
+        "200":
+          description: Usage verdict
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  storageBytes: { type: integer }
+                  quotaBytes: { type: integer }
+                  overQuota: { type: boolean }
+                  overageBytes: { type: integer }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/checkout:
+    post:
+      summary: Create a Stripe Checkout session (or mock session)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [plan]
+              properties:
+                plan: { type: string, enum: [pro, family, team] }
+                interval: { type: string, enum: [monthly, yearly], default: monthly }
+                seats: { type: integer, minimum: 1 }
+                addOnBlocks: { type: integer, minimum: 0 }
+      responses:
+        "200":
+          description: Checkout session details
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  url: { type: string, format: uri }
+                  id: { type: string }
+                  mock: { type: boolean }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /v1/dev/complete-checkout:
+    post:
+      summary: Complete a mock checkout (mock billing mode only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [plan]
+              properties:
+                plan: { type: string, enum: [pro, family, team, free] }
+                seats: { type: integer, minimum: 1 }
+                addOnBlocks: { type: integer, minimum: 0 }
+      responses:
+        "200":
+          description: Updated tenant
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /v1/api-keys/rotate:
+    post:
+      summary: Revoke the current API key and return a new one
+      responses:
+        "200":
+          description: New API key shown once
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  apiKey: { type: string }
+  /v1/export:
+    get:
+      summary: GDPR/CCPA data export (tenant metadata, usage, audit, entitlements)
+      responses:
+        "200":
+          description: Export document
+          content:
+            application/json:
+              schema: { type: object }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /v1/audit:
+    get:
+      summary: Tenant audit events (Team/Enterprise only)
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
+      responses:
+        "200":
+          description: Audit events
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  events:
+                    type: array
+                    items: { $ref: "#/components/schemas/AuditEvent" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /v1/tenant:
+    delete:
+      summary: Self-serve tenant erasure
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [confirm]
+              properties:
+                confirm:
+                  type: string
+                  description: Must equal the tenant slug.
+      responses:
+        "200":
+          description: Deletion receipt with cellCleanupRequired flag
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DeletionReceipt" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+  /webhooks/stripe:
+    post:
+      summary: Signed Stripe webhook receiver
+      security: []
+      parameters:
+        - name: Stripe-Signature
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200":
+          description: Processed or duplicate event acknowledged
+        "400":
+          description: Invalid signature or payload
+  /admin/tenants:
+    get:
+      summary: List tenants (admin token)
+      security:
+        - bearerAdminToken: []
+      responses:
+        "200":
+          description: Tenant list
+  /admin/tenants/{id}:
+    get:
+      summary: Tenant detail with recent audit (admin token)
+      security:
+        - bearerAdminToken: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Tenant detail
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      summary: Erase a tenant (admin token)
+      security:
+        - bearerAdminToken: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Deletion receipt
+  /admin/tenants/{id}/plan:
+    post:
+      summary: Set plan, seats, add-on blocks, or custom storage (admin token)
+      security:
+        - bearerAdminToken: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                plan: { type: string }
+                seats: { type: integer }
+                addOnBlocks: { type: integer }
+                customStorageBytes: { type: integer }
+      responses:
+        "200":
+          description: Updated tenant
+  /admin/tenants/{id}/suspend:
+    post:
+      summary: Suspend or unsuspend a tenant (admin token)
+      security:
+        - bearerAdminToken: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [suspend]
+              properties:
+                suspend: { type: boolean }
+      responses:
+        "200":
+          description: Updated tenant
+components:
+  securitySchemes:
+    bearerApiKey:
+      type: http
+      scheme: bearer
+      description: Tenant API key (`bw_live_<48 hex>`), also accepted as `X-API-Key`.
+    bearerAdminToken:
+      type: http
+      scheme: bearer
+      description: CONTROL_PLANE_ADMIN_TOKEN; admin routes return 403 when unset.
+  responses:
+    BadRequest:
+      description: Invalid request
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unauthorized:
+      description: Missing or invalid API key
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Forbidden:
+      description: Plan feature not available, tenant suspended, or feature disabled
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Conflict:
+      description: Slug or email already exists
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    RateLimited:
+      description: Rate limit exceeded; retry after the `Retry-After` header
+      headers:
+        Retry-After:
+          schema: { type: integer }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string }
+            message: { type: string }
+    Plan:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        storageBytes: { type: integer }
+        seats: { type: integer }
+        priceMonthlyUsdCents: { type: integer }
+        priceYearlyUsdCents: { type: integer }
+    Entitlements:
+      type: object
+      properties:
+        plan: { type: string }
+        storageBytes: { type: integer }
+        includedStorageBytes: { type: integer }
+        addOnBytes: { type: integer }
+        seats: { type: integer }
+        historyDays: { type: integer }
+        sharing: { type: integer }
+        auditLog: { type: boolean }
+        sso: { type: boolean }
+        addOnsAllowed: { type: boolean }
+        usage:
+          type: object
+          properties:
+            storageBytes: { type: integer }
+            overQuota: { type: boolean }
+    Tenant:
+      type: object
+      properties:
+        id: { type: string }
+        email: { type: string }
+        slug: { type: string }
+        plan: { type: string }
+        seats: { type: integer }
+        status: { type: string, enum: [active, suspended, deleted] }
+        addOnBlocks: { type: integer }
+        customStorageBytes: { type: integer }
+        createdAt: { type: string, format: date-time }
+    Me:
+      type: object
+      properties:
+        tenant: { $ref: "#/components/schemas/Tenant" }
+        entitlements: { $ref: "#/components/schemas/Entitlements" }
+        usage: { type: object }
+        endpoints:
+          type: object
+          properties:
+            vault: { type: string, format: uri }
+        storage:
+          type: object
+    AuditEvent:
+      type: object
+      properties:
+        id: { type: string }
+        type: { type: string }
+        createdAt: { type: string, format: date-time }
+        detail: { type: object }
+    DeletionReceipt:
+      type: object
+      properties:
+        deleted: { type: boolean }
+        tenantId: { type: string }
+        deletedAt: { type: string, format: date-time }
+        cellCleanupRequired: { type: boolean }

@@ -591,3 +591,214 @@ fn share_bundle_round_trip_between_two_cli_vaults() {
     assert_eq!(value["username"], "alice@example.com");
     assert_eq!(value["password"], password);
 }
+
+#[test]
+fn run_injects_item_credentials_and_maps_env() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let home = dir.path().join("home");
+    init(&home);
+    let password = add_generated(&home, "GitHub", "alice@example.com", "github.com");
+
+    let output = run(
+        &home,
+        &[
+            "run",
+            "--item",
+            "GitHub",
+            "--env",
+            "GH_USER=username",
+            "--",
+            "sh",
+            "-c",
+            "printf '%s|%s|%s|%s' \"$BEARWARDEN_ITEM\" \"$BEARWARDEN_PASSWORD\" \"$GH_USER\" \"$BEARWARDEN_URL\"",
+        ],
+        &format!("{MASTER}\n"),
+    );
+    assert!(output.status.success(), "run failed: {}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        format!("GitHub|{password}|alice@example.com|github.com")
+    );
+
+    let exit = run(
+        &home,
+        &["run", "--item", "GitHub", "--", "sh", "-c", "exit 7"],
+        &format!("{MASTER}\n"),
+    );
+    assert_eq!(exit.status.code(), Some(7));
+
+    let missing = run(
+        &home,
+        &["run", "--item", "Nope", "--", "true"],
+        &format!("{MASTER}\n"),
+    );
+    assert!(!missing.status.success());
+    assert!(stderr(&missing).contains("no item named"));
+
+    let bad_env = run(
+        &home,
+        &[
+            "run",
+            "--item",
+            "GitHub",
+            "--env",
+            "lower=password",
+            "--",
+            "true",
+        ],
+        &format!("{MASTER}\n"),
+    );
+    assert!(!bad_env.status.success());
+    assert!(stderr(&bad_env).contains("UPPER_SNAKE_CASE"));
+}
+
+#[test]
+fn health_reports_weak_and_reused_passwords() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let home = dir.path().join("home");
+    init(&home);
+    // Two items with the same weak password and one strong item.
+    let weak = run(
+        &home,
+        &["add", "Bank"],
+        &format!("{MASTER}\nalice\npassword123\nbank.example\n\n\n"),
+    );
+    assert!(weak.status.success(), "add failed: {}", stderr(&weak));
+    let weak2 = run(
+        &home,
+        &["add", "Store"],
+        &format!("{MASTER}\nalice\npassword123\nstore.example\n\n\n"),
+    );
+    assert!(weak2.status.success(), "add failed: {}", stderr(&weak2));
+    add_generated(&home, "GitHub", "alice@example.com", "github.com");
+
+    let health = run(&home, &["health"], &format!("{MASTER}\n"));
+    assert!(
+        health.status.success(),
+        "health failed: {}",
+        stderr(&health)
+    );
+    let out = stdout(&health);
+    assert!(out.contains("weak   Bank"), "{out}");
+    assert!(out.contains("reused 2 — Bank, Store"), "{out}");
+    assert!(
+        out.contains("Checked 3 login(s): 2 weak, 1 reused group(s)."),
+        "{out}"
+    );
+}
+
+#[test]
+fn emergency_grant_create_and_claim() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let owner_home = dir.path().join("owner");
+    let contact_home = dir.path().join("contact");
+    init(&owner_home);
+    init(&contact_home);
+    add_generated(&owner_home, "Bank", "alice@example.com", "bank.example");
+
+    let contact_master = MASTER;
+    let identity = run(
+        &contact_home,
+        &["identity", "--public"],
+        &format!("{contact_master}\n"),
+    );
+    assert!(
+        identity.status.success(),
+        "identity failed: {}",
+        stderr(&identity)
+    );
+    let identity_file = dir.path().join("contact.json");
+    std::fs::write(&identity_file, stdout(&identity)).unwrap();
+
+    let grant_file = dir.path().join("grant.json");
+    let created = run(
+        &owner_home,
+        &[
+            "emergency",
+            "create",
+            "--contact",
+            identity_file.to_str().unwrap(),
+            "--delay-hours",
+            "1",
+            "--out",
+            grant_file.to_str().unwrap(),
+        ],
+        &format!("{MASTER}\n"),
+    );
+    assert!(
+        created.status.success(),
+        "create failed: {}",
+        stderr(&created)
+    );
+    let grant_json = std::fs::read_to_string(&grant_file).unwrap();
+    assert!(grant_json.contains("wrapped_grant_key"));
+    assert!(!grant_json.contains("account_key"));
+
+    // Too early: at=0 is before the grant was created.
+    let early_out = dir.path().join("early.json");
+    let early = run(
+        &contact_home,
+        &[
+            "emergency",
+            "claim",
+            grant_file.to_str().unwrap(),
+            "--out",
+            early_out.to_str().unwrap(),
+            "--at",
+            "0",
+        ],
+        &format!("{contact_master}\n"),
+    );
+    assert!(!early.status.success());
+    assert!(stderr(&early).contains("not available until"));
+    assert!(!early_out.exists());
+
+    // After the waiting period the contact recovers the owner's material.
+    let recovered = dir.path().join("recovered.json");
+    let claimed = run(
+        &contact_home,
+        &[
+            "emergency",
+            "claim",
+            grant_file.to_str().unwrap(),
+            "--out",
+            recovered.to_str().unwrap(),
+            "--at",
+            "4102444800",
+        ],
+        &format!("{contact_master}\n"),
+    );
+    assert!(
+        claimed.status.success(),
+        "claim failed: {}",
+        stderr(&claimed)
+    );
+    let payload: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&recovered).unwrap()).unwrap();
+    assert!(payload["account_key"].is_string());
+    assert!(payload["owner_envelope"].is_object());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&recovered).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+
+    // The wrong contact vault cannot claim it.
+    let other_home = dir.path().join("other");
+    init(&other_home);
+    let wrong = run(
+        &other_home,
+        &[
+            "emergency",
+            "claim",
+            grant_file.to_str().unwrap(),
+            "--out",
+            dir.path().join("wrong.json").to_str().unwrap(),
+            "--at",
+            "4102444800",
+        ],
+        &format!("{MASTER}\n"),
+    );
+    assert!(!wrong.status.success());
+}

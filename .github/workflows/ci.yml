@@ -94,6 +94,9 @@ jobs:
         working-directory: web
         run: npm run build
 
+      - name: Password health test
+        run: node ./scripts/test-health.mjs
+
       - name: Build extension
         working-directory: extension
         run: npm run build

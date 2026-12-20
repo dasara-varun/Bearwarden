@@ -1,0 +1,43 @@
+{
+	"$schema": "https://schema.tauri.app/config/2",
+	"productName": "Bearwarden",
+	"version": "0.1.0",
+	"identifier": "app.bearwarden.desktop",
+	"build": {
+		"beforeDevCommand": "npm --prefix ../../web run dev",
+		"beforeBuildCommand": "npm --prefix ../../web run build",
+		"devUrl": "http://localhost:5173",
+		"frontendDist": "../../../web/dist"
+	},
+	"app": {
+		"windows": [
+			{
+				"label": "main",
+				"title": "Bearwarden",
+				"width": 1120,
+				"height": 760,
+				"minWidth": 380,
+				"minHeight": 560,
+				"resizable": true,
+				"fullscreen": false
+			}
+		],
+		"security": {
+			"csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://* http://localhost:* http://127.0.0.1:*; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+			"freezePrototype": true
+		},
+		"withGlobalTauri": false
+	},
+	"bundle": {
+		"active": true,
+		"targets": "all",
+		"category": "Utility",
+		"shortDescription": "Zero-knowledge password vault",
+		"longDescription": "Bearwarden is a zero-knowledge password manager with hybrid post-quantum cryptography.",
+		"license": "AGPL-3.0-only",
+		"icon": [
+			"icons/32x32.png",
+			"icons/128x128.png"
+		]
+	}
+}

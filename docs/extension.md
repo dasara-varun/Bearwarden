@@ -92,9 +92,12 @@ popup ── chrome.scripting.executeScript(active tab) ──► content.js
   `Session` (zeroizing key material where practical) and returns to the unlock
   screen. The master password is never persisted, logged, or sent anywhere.
 - **Storage** uses `chrome.storage.local` under `bearwarden.vault` (the encrypted
-  `vault.json` document) and `bearwarden.autoLockMinutes` (a number string).
-  When the popup is previewed outside an extension context, the wrapper falls
-  back to `localStorage` so the UI can be rendered in a normal browser.
+  `vault.json` document), `bearwarden.autoLockMinutes` (a number string), and
+  `bearwarden.sync` (server URL, account email, and local-id → server-cipher-id
+  mapping when a server is connected; no secrets or tokens). Erasing the vault
+  removes all three. When the popup is previewed outside an extension context,
+  the wrapper falls back to `localStorage` so the UI can be rendered in a normal
+  browser.
 - **Exports are the same v2 `vault.json` document** used by the web and CLI
   clients, so a backup can move between them as long as the master password is
   known. Importing a backup replaces only the extension's local vault after the
@@ -197,9 +200,11 @@ desktop Chromium browser should cover:
 
 ## Limitations (current)
 
-- **No passkeys, save-on-submit prompt, importers, or native messaging in the
-  extension yet.** Import and sharing stay in the web/CLI clients; the extension
-  can join/sync a server account or open an encrypted backup.
+- **No passkeys, save-on-submit prompt, importers, password-health panel, or
+  native messaging in the extension yet.** Import, sharing, and the health panel
+  stay in the web/CLI clients (the shared health rules are in
+  `web/src/health.ts`); the extension can join/sync a server account or open an
+  encrypted backup.
 - **Sync is one-way push/pull** without delete propagation or conflict merging,
   same as the web client. Joining from Settings replaces the local vault with
   the server account.

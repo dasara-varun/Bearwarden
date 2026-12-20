@@ -173,6 +173,49 @@ pub fn rotate_account_key_js(store_json: &str, password: &str) -> Result<String,
     store.to_json_compact().map_err(js_err)
 }
 
+/// Create an encrypted emergency-access grant for a contact's public identity.
+/// `created_at` is Unix seconds; the waiting period is `delay_hours`.
+#[wasm_bindgen(js_name = createEmergencyGrant)]
+pub fn create_emergency_grant_js(
+    store_json: &str,
+    password: &str,
+    contact_public_json: &str,
+    delay_hours: u32,
+    created_at: u32,
+) -> Result<String, JsError> {
+    let store = Store::from_json_str(store_json).map_err(js_err)?;
+    let account = store.unlock(password).map_err(js_err)?;
+    let contact = parse_member_identity(contact_public_json)?;
+    let grant = bearwarden_core::EmergencyGrant::create(
+        &account,
+        &store.account,
+        &contact,
+        delay_hours,
+        u64::from(created_at),
+    )
+    .map_err(js_err)?;
+    let bytes = grant.to_json().map_err(js_err)?;
+    String::from_utf8(bytes).map_err(|err| JsError::new(&err.to_string()))
+}
+
+/// Claim an emergency grant using the contact's own vault and password.
+/// `now` is Unix seconds; claiming before `created_at + delay_hours` fails.
+#[wasm_bindgen(js_name = claimEmergencyGrant)]
+pub fn claim_emergency_grant_js(
+    grant_json: &str,
+    contact_store_json: &str,
+    contact_password: &str,
+    now: u32,
+) -> Result<String, JsError> {
+    let grant =
+        bearwarden_core::EmergencyGrant::from_json(grant_json.as_bytes()).map_err(js_err)?;
+    let store = Store::from_json_str(contact_store_json).map_err(js_err)?;
+    let contact = store.unlock(contact_password).map_err(js_err)?;
+    let payload = grant.claim(&contact, u64::from(now)).map_err(js_err)?;
+    let bytes = serde_json::to_vec(&payload).map_err(js_err)?;
+    String::from_utf8(bytes).map_err(|err| JsError::new(&err.to_string()))
+}
+
 fn list_org_keys_json(store: &Store) -> Result<String, JsError> {
     let org_keys: Vec<_> = store
         .org_keys

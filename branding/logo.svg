@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Bearwarden">
+  <rect width="64" height="64" rx="14" fill="#1d67d7"/>
+  <path d="M32 10l16 6v13c0 12-7 20-16 25-9-5-16-13-16-25V16z" fill="#fff"/>
+  <circle cx="24" cy="25" r="4.2" fill="#1d67d7"/>
+  <circle cx="40" cy="25" r="4.2" fill="#1d67d7"/>
+  <path d="M22 36l4-4h12l4 4-2 3H24z" fill="#1d67d7"/>
+  <path d="M29 39h6l2 10H27z" fill="#1d67d7"/>
+</svg>

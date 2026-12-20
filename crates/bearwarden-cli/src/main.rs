@@ -9,6 +9,7 @@ use clap::{Parser, Subcommand};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::process::{Command as ProcessCommand, Stdio};
 use zeroize::Zeroizing;
 
 mod sync;
@@ -142,6 +143,31 @@ enum Command {
         #[command(subcommand)]
         command: ShareCommand,
     },
+    /// Create or claim an encrypted emergency-access recovery grant.
+    Emergency {
+        #[command(subcommand)]
+        command: EmergencyCommand,
+    },
+    /// Check the vault for weak or reused passwords (local only).
+    Health,
+    /// Run a command with credentials from one item in its environment.
+    ///
+    /// Sets BEARWARDEN_ITEM, BEARWARDEN_USERNAME, BEARWARDEN_PASSWORD,
+    /// BEARWARDEN_URL, BEARWARDEN_NOTES, and BEARWARDEN_TOTP (current code).
+    /// Add `--env NAME=field` to map extra variables. The item is never written
+    /// to disk in plaintext and the child's exit code is returned.
+    Run {
+        /// Item name (case-insensitive).
+        #[arg(long)]
+        item: String,
+        /// Extra variable mapping in NAME=field form (repeatable). Fields:
+        /// name, username, password, url, notes, totp.
+        #[arg(long = "env", value_name = "NAME=FIELD")]
+        env: Vec<String>,
+        /// Command and arguments to execute.
+        #[arg(last = true, required = true, value_name = "COMMAND")]
+        command: Vec<String>,
+    },
     /// Export logins as plaintext for migration. Requires --yes.
     Export {
         /// File to write, or `-` for stdout.
@@ -155,6 +181,34 @@ enum Command {
         /// Replace an existing file.
         #[arg(long)]
         force: bool,
+    },
+}
+
+/// Create or claim encrypted emergency-access recovery grants.
+#[derive(Subcommand, Debug)]
+enum EmergencyCommand {
+    /// Create an encrypted recovery grant for a contact's public identity.
+    Create {
+        /// File containing the contact's public identity JSON (`identity --public`).
+        #[arg(long)]
+        contact: PathBuf,
+        /// Waiting period in hours before the contact can claim.
+        #[arg(long, default_value_t = 48)]
+        delay_hours: u32,
+        /// File to write the grant JSON to.
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Claim a recovery grant using the contact's own vault identity.
+    Claim {
+        /// Grant file created by the owner.
+        grant: PathBuf,
+        /// File to write recovered owner material to (mode 0600).
+        #[arg(long)]
+        out: PathBuf,
+        /// Override the current time (Unix seconds) for drills/tests.
+        #[arg(long)]
+        at: Option<u64>,
     },
 }
 
@@ -226,19 +280,22 @@ enum ShareCommand {
 }
 
 fn main() {
-    if let Err(err) = run() {
-        eprintln!("error: {err:#}");
-        std::process::exit(1);
+    match run() {
+        Ok(code) => std::process::exit(code),
+        Err(err) => {
+            eprintln!("error: {err:#}");
+            std::process::exit(1);
+        }
     }
 }
 
-fn run() -> Result<()> {
+fn run() -> Result<i32> {
     let cli = Cli::parse();
     let settings = Settings {
         home: cli.home,
         password_stdin: cli.password_stdin,
     };
-    match cli.command {
+    let result = match cli.command {
         Command::Init { mobile } => cmd_init(&settings, mobile),
         Command::Status => cmd_status(&settings),
         Command::Add { name, generate } => cmd_add(&settings, name, generate),
@@ -272,13 +329,17 @@ fn run() -> Result<()> {
         Command::ChangePassword => cmd_change_password(&settings),
         Command::RotateKey => cmd_rotate_key(&settings),
         Command::Share { command } => cmd_share(&settings, command),
+        Command::Emergency { command } => cmd_emergency(&settings, command),
+        Command::Health => cmd_health(&settings),
+        Command::Run { item, env, command } => return cmd_run(&settings, &item, &env, &command),
         Command::Export {
             file,
             format,
             yes,
             force,
         } => cmd_export(&settings, &file, &format, yes, force),
-    }
+    };
+    result.map(|()| 0)
 }
 
 fn home_dir(settings: &Settings) -> PathBuf {
@@ -610,6 +671,250 @@ fn cmd_list(settings: &Settings) -> Result<()> {
         println!("{:<width$}  {}", login.name, login.username, width = width);
     }
     Ok(())
+}
+
+fn cmd_emergency(settings: &Settings, command: EmergencyCommand) -> Result<()> {
+    match command {
+        EmergencyCommand::Create {
+            contact,
+            delay_hours,
+            out,
+        } => {
+            let store = load_store(settings)?;
+            let password = read_password(settings, "Master password: ", false)?;
+            let account = store.unlock(&password)?;
+            let contact = read_identity_public(&contact)?;
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_secs())
+                .unwrap_or_default();
+            let grant = bearwarden_core::EmergencyGrant::create(
+                &account,
+                &store.account,
+                &contact,
+                delay_hours,
+                now,
+            )?;
+            let bytes = grant.to_json()?;
+            write_private_output(&out, &bytes)?;
+            println!("Emergency grant {} written to {}", grant.id, out.display());
+            println!(
+                "The contact can claim it after {} hour(s) (at Unix time {}).",
+                grant.delay_hours(),
+                grant.available_at()
+            );
+            Ok(())
+        }
+        EmergencyCommand::Claim { grant, out, at } => {
+            let bytes = fs::read(&grant).with_context(|| format!("reading {}", grant.display()))?;
+            let grant = bearwarden_core::EmergencyGrant::from_json(&bytes)?;
+            let store = load_store(settings)?;
+            let password = read_password(settings, "Contact master password: ", false)?;
+            let contact = store.unlock(&password)?;
+            let now = at.unwrap_or_else(|| {
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|duration| duration.as_secs())
+                    .unwrap_or_default()
+            });
+            let payload = grant.claim(&contact, now)?;
+            let json = serde_json::to_vec_pretty(&payload)?;
+            write_private_output(&out, &json)?;
+            println!(
+                "Recovered owner material for grant {} (written with mode 0600 to {}).",
+                grant.id,
+                out.display()
+            );
+            Ok(())
+        }
+    }
+}
+
+fn write_private_output(path: &Path, bytes: &[u8]) -> Result<()> {
+    let mut file = open_private(path).with_context(|| format!("writing {}", path.display()))?;
+    file.write_all(bytes)
+        .and_then(|_| file.sync_all())
+        .with_context(|| format!("writing {}", path.display()))?;
+    restrict_file(path)?;
+    Ok(())
+}
+
+fn cmd_health(settings: &Settings) -> Result<()> {
+    let store = load_store(settings)?;
+    let password = read_password(settings, "Master password: ", false)?;
+    let account = store.unlock(&password)?;
+    let (rows, failed) = store.list_logins(&account);
+    let total = rows.len();
+    let mut weak = 0usize;
+    for (_, login) in &rows {
+        let reasons = weak_reasons(&login.password);
+        if !reasons.is_empty() {
+            weak += 1;
+            println!("weak   {} — {}", login.name, reasons.join("; "));
+        }
+    }
+    let mut by_password: std::collections::BTreeMap<&str, Vec<&str>> =
+        std::collections::BTreeMap::new();
+    for (_, login) in &rows {
+        if !login.password.is_empty() {
+            by_password
+                .entry(login.password.as_str())
+                .or_default()
+                .push(login.name.as_str());
+        }
+    }
+    let mut reused_groups = 0usize;
+    for names in by_password.values().filter(|names| names.len() > 1) {
+        reused_groups += 1;
+        println!("reused {} — {}", names.len(), names.join(", "));
+    }
+    if !failed.is_empty() {
+        println!("unreadable: {}", failed.len());
+    }
+    println!("Checked {total} login(s): {weak} weak, {reused_groups} reused group(s).");
+    Ok(())
+}
+
+/// Local, heuristic password-strength checks shared with the web client rules.
+fn weak_reasons(password: &str) -> Vec<&'static str> {
+    let mut reasons = Vec::new();
+    if password.is_empty() {
+        reasons.push("no password saved");
+        return reasons;
+    }
+    if password.len() < 12 {
+        reasons.push(if password.len() < 8 {
+            "very short (under 8 characters)"
+        } else {
+            "short (under 12 characters)"
+        });
+    }
+    let lower = password.to_ascii_lowercase();
+    const COMMON: &[&str] = &[
+        "password",
+        "passw0rd",
+        "123456",
+        "1234567",
+        "12345678",
+        "123456789",
+        "qwerty",
+        "qwertyuiop",
+        "letmein",
+        "admin",
+        "welcome",
+        "iloveyou",
+        "monkey",
+        "dragon",
+        "abc123",
+        "football",
+        "master",
+        "sunshine",
+        "princess",
+        "shadow",
+        "superman",
+        "trustno1",
+        "baseball",
+        "whatever",
+        "freedom",
+        "hello",
+        "login",
+    ];
+    if COMMON.iter().any(|prefix| lower.starts_with(prefix)) {
+        reasons.push("starts with a common or guessable password");
+    }
+    const SEQUENCES: &[&str] = &[
+        "0123456789",
+        "1234567890",
+        "abcdefghijklmnopqrstuvwxyz",
+        "qwertyuiop",
+        "asdfghjkl",
+        "zxcvbnm",
+        "1q2w3e4r",
+        "q1w2e3r4",
+    ];
+    if SEQUENCES.iter().any(|prefix| lower.starts_with(prefix)) {
+        reasons.push("predictable keyboard or alphabet sequence");
+    }
+    let unique: std::collections::BTreeSet<char> = password.chars().collect();
+    if password.len() >= 4 && unique.len() <= std::cmp::max(2, password.len() / 4) {
+        reasons.push("very few unique characters");
+    }
+    if password.len() > 1 && unique.len() == 1 {
+        reasons.push("single repeated character");
+    }
+    reasons
+}
+
+fn cmd_run(
+    settings: &Settings,
+    item_name: &str,
+    mappings: &[String],
+    command: &[String],
+) -> Result<i32> {
+    if command.is_empty() {
+        bail!("no command given; use: bearwarden run --item NAME -- <command>");
+    }
+    let store = load_store(settings)?;
+    let password = read_password(settings, "Master password: ", false)?;
+    let account = store.unlock(&password)?;
+    let (_, login) = store.find_login(&account, item_name)?;
+
+    let mut env: Vec<(String, String)> = vec![
+        ("BEARWARDEN_ITEM".into(), login.name.clone()),
+        ("BEARWARDEN_USERNAME".into(), login.username.clone()),
+        ("BEARWARDEN_PASSWORD".into(), login.password.clone()),
+        ("BEARWARDEN_URL".into(), login.url.clone()),
+        ("BEARWARDEN_NOTES".into(), login.notes.clone()),
+    ];
+    if !login.totp.trim().is_empty() {
+        let config = TotpConfig::parse(&login.totp).context("invalid TOTP secret")?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_secs())
+            .unwrap_or_default();
+        env.push(("BEARWARDEN_TOTP".into(), config.code(now)));
+    }
+    for mapping in mappings {
+        let (name, field) = mapping
+            .split_once('=')
+            .ok_or_else(|| anyhow::anyhow!("expected NAME=field, got {mapping:?}"))?;
+        if name.is_empty()
+            || !name
+                .chars()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+            || name.starts_with(|c: char| c.is_ascii_digit())
+        {
+            bail!("invalid environment variable name {name:?}; use UPPER_SNAKE_CASE");
+        }
+        let value = login.field(field).ok_or_else(|| {
+            anyhow::anyhow!(
+                "unknown field {field:?}; use name, username, password, url, notes, or totp"
+            )
+        })?;
+        env.push((name.to_owned(), value.to_owned()));
+    }
+
+    let status = ProcessCommand::new(&command[0])
+        .args(&command[1..])
+        .envs(
+            env.iter()
+                .map(|(key, value)| (key.as_str(), value.as_str())),
+        )
+        .stdin(Stdio::inherit())
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::inherit())
+        .status()
+        .with_context(|| format!("spawning {}", command[0]))?;
+    // Drop secrets before returning.
+    drop(env);
+    drop(login);
+    drop(account);
+    drop(password);
+    if let Some(code) = status.code() {
+        Ok(code)
+    } else {
+        bail!("{} terminated by signal", command[0]);
+    }
 }
 
 fn cmd_get(settings: &Settings, name: &str, field: &str) -> Result<()> {

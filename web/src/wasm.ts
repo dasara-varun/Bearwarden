@@ -123,4 +123,31 @@ export function rotateAccountKey(storeJson: string, password: string): string {
 	return core.rotateAccountKey(storeJson, password);
 }
 
+/** Create an encrypted emergency-access grant for a contact identity. */
+export function createEmergencyGrant(
+	storeJson: string,
+	password: string,
+	contactPublicJson: string,
+	delayHours: number,
+	createdAt: number,
+): string {
+	return core.createEmergencyGrant(
+		storeJson,
+		password,
+		contactPublicJson,
+		delayHours,
+		createdAt,
+	);
+}
+
+/** Claim an emergency grant with the contact's own vault and password. */
+export function claimEmergencyGrant(
+	grantJson: string,
+	contactStoreJson: string,
+	contactPassword: string,
+	now: number,
+): string {
+	return core.claimEmergencyGrant(grantJson, contactStoreJson, contactPassword, now);
+}
+
 export type { PullReport };

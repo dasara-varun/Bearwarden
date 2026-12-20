@@ -1872,3 +1872,227 @@ kbd {
 		transition-duration: 0.001ms !important;
 	}
 }
+
+/* ---------- password health ---------- */
+
+.health-link-btn {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	padding: 0;
+	border: 0;
+	background: none;
+	color: var(--accent);
+	font: inherit;
+	font-weight: 600;
+	cursor: pointer;
+}
+
+.health-link-btn:hover {
+	text-decoration: underline;
+}
+
+.health-panel {
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+}
+
+.health-summary {
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	gap: 10px;
+}
+
+.health-stat {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	padding: 12px 14px;
+	border: 1px solid var(--border);
+	border-radius: 12px;
+	background: var(--raised);
+}
+
+.health-stat strong {
+	font-size: 1.5rem;
+	line-height: 1.1;
+	color: var(--text-1);
+}
+
+.health-stat span {
+	font-size: 0.7rem;
+	font-weight: 650;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+	color: var(--text-3);
+}
+
+.health-stat-warn {
+	border-color: color-mix(in srgb, var(--warning) 50%, var(--border));
+}
+
+.health-stat-warn strong {
+	color: var(--warning);
+}
+
+.health-stat-danger {
+	border-color: color-mix(in srgb, var(--danger) 50%, var(--border));
+}
+
+.health-stat-danger strong {
+	color: var(--danger);
+}
+
+.health-lead {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	margin: 0;
+	font-size: 0.86rem;
+	color: var(--text-2);
+}
+
+.health-empty {
+	margin: 0;
+	color: var(--text-3);
+}
+
+.health-section h3 {
+	margin: 0;
+	font-size: 0.78rem;
+	font-weight: 750;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+	color: var(--text-3);
+}
+
+.health-list {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	margin: 8px 0 0;
+	padding: 0;
+	list-style: none;
+}
+
+.health-item {
+	display: grid;
+	grid-template-columns: minmax(120px, 1fr) auto 16px;
+	align-items: center;
+	gap: 12px;
+	width: 100%;
+	padding: 10px 12px;
+	border: 1px solid var(--border);
+	border-radius: 10px;
+	background: var(--raised);
+	color: inherit;
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+
+.health-item:hover {
+	border-color: var(--border-strong);
+}
+
+.health-item-name {
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+	font-weight: 650;
+	color: var(--text-1);
+	overflow-wrap: anywhere;
+}
+
+.health-item-sub {
+	font-size: 0.74rem;
+	font-weight: 450;
+	color: var(--text-3);
+}
+
+.health-item-reasons {
+	font-size: 0.76rem;
+	color: var(--warning);
+	text-align: right;
+}
+
+.health-item-danger .health-item-reasons {
+	color: var(--danger);
+}
+
+.health-open {
+	transform: rotate(180deg);
+	color: var(--text-3);
+}
+
+.health-reuse-row {
+	display: flex;
+	align-items: baseline;
+	gap: 10px;
+	padding: 9px 12px;
+	border: 1px solid var(--border);
+	border-radius: 10px;
+	background: var(--raised);
+	font-size: 0.82rem;
+}
+
+.health-reuse-count {
+	flex: none;
+	font-weight: 750;
+	color: var(--warning);
+}
+
+.health-reuse-items {
+	color: var(--text-2);
+	overflow-wrap: anywhere;
+}
+
+.health-link {
+	padding: 0;
+	border: 0;
+	background: none;
+	color: var(--accent);
+	font: inherit;
+	cursor: pointer;
+	text-decoration: underline;
+}
+
+.health-breach {
+	padding-top: 14px;
+	border-top: 1px solid var(--border);
+}
+
+.health-breach-copy {
+	margin: 6px 0 10px;
+	font-size: 0.8rem;
+	line-height: 1.5;
+	color: var(--text-2);
+}
+
+.health-breach-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 10px;
+}
+
+.health-breach-result {
+	font-size: 0.8rem;
+	color: var(--text-2);
+}
+
+@media (max-width: 620px) {
+	.health-summary {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+
+	.health-item {
+		grid-template-columns: 1fr 16px;
+	}
+
+	.health-item-reasons {
+		grid-column: 1 / -1;
+		text-align: left;
+	}
+}

@@ -1,0 +1,37 @@
+name: Bearwarden Run
+description: Run a command with credentials from one Bearwarden vault item injected into the environment. Requires the bearwarden CLI on PATH.
+inputs:
+  item:
+    description: Item name in the vault (case-insensitive)
+    required: true
+  password:
+    description: Master password for the vault (pass a repository/environment secret)
+    required: true
+  vault:
+    description: Path to an encrypted vault.json placed by an earlier step
+    required: false
+    default: ""
+  vault-json-base64:
+    description: Base64-encoded encrypted vault.json (alternative to vault)
+    required: false
+    default: ""
+  env:
+    description: Optional newline-separated NAME=field mappings (field is name, username, password, url, notes, or totp)
+    required: false
+    default: ""
+  command:
+    description: Command to run, for example `curl -fsS -u "$BEARWARDEN_USERNAME:$BEARWARDEN_PASSWORD" https://example.test`
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Run with vault credentials
+      shell: bash
+      env:
+        BW_MASTER_PASSWORD: ${{ inputs.password }}
+        BW_VAULT: ${{ inputs.vault }}
+        BW_VAULT_B64: ${{ inputs.vault-json-base64 }}
+        BW_ITEM: ${{ inputs.item }}
+        BW_ENV: ${{ inputs.env }}
+        BW_COMMAND: ${{ inputs.command }}
+      run: bash "${{ github.action_path }}/run.sh"

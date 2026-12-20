@@ -1,0 +1,19 @@
+[package]
+name = "bearwarden-desktop"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+description = "Bearwarden desktop shell (Tauri 2)"
+publish = false
+
+# Standalone app crate: excluded from the root workspace so `cargo test
+# --workspace` never needs Tauri's platform toolchain or crates.
+[workspace]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

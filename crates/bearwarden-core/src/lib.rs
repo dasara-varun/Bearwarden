@@ -23,6 +23,7 @@
 #![warn(clippy::all)]
 
 pub mod aead;
+pub mod emergency;
 pub mod error;
 pub mod generator;
 pub mod hybrid;
@@ -33,6 +34,9 @@ pub mod util;
 pub mod vault;
 
 pub use aead::{Sealed, WrappedKey, open, seal, unwrap_key, wrap_key};
+pub use emergency::{
+    EMERGENCY_LABEL, EMERGENCY_VERSION, EmergencyGrant, EmergencyPayload, MAX_DELAY_HOURS,
+};
 pub use error::{Error, Result};
 pub use hybrid::{HybridKemCiphertext, unwrap_key as hybrid_unwrap, wrap_key as hybrid_wrap};
 pub use identity::{

@@ -30,6 +30,7 @@ bash_files=(
 	deploy/backup/backup.sh
 	deploy/backup/restore.sh
 	deploy/backup/restic-backup.sh
+	integrations/github-action/run.sh
 	scripts/build-server.sh
 	scripts/compat-vaultwarden.sh
 	scripts/dev-check.sh
@@ -50,6 +51,7 @@ if command -v shellcheck >/dev/null 2>&1; then
 		deploy/backup/backup.sh \
 		deploy/backup/restore.sh \
 		deploy/backup/restic-backup.sh \
+		integrations/github-action/run.sh \
 		scripts/build-server.sh \
 		scripts/compat-vaultwarden.sh \
 		scripts/dev-check.sh \

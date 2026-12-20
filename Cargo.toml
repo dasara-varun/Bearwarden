@@ -7,6 +7,7 @@ members = [
     "crates/bearwarden-wasm",
     "crates/bearwarden-api",
 ]
+exclude = ["apps/desktop/src-tauri", "apps/mobile/rust", "fuzz"]
 
 [workspace.package]
 version = "0.1.0"

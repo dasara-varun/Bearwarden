@@ -25,9 +25,13 @@ IndexedDB  ──►  ciphertext only (`vault.json` document)
   `npm run build`).
 - Only the wrapper document reaches storage. Plaintext exists in the `Session`
   object in memory and is dropped by `session.free()` on lock.
-- The app makes no third-party requests. The WASM file is same-origin; if you
-  connect a server from Settings, the browser calls only that server URL
-  (`/identity/*` and `/api/*`). The sync client lives in `web/src/sync.ts`.
+- The app makes no third-party requests by default. The WASM file is
+  same-origin; if you connect a server from Settings, the browser calls only that
+  server URL (`/identity/*` and `/api/*`). The sync client lives in
+  `web/src/sync.ts`. The only other outbound request is the opt-in password
+  health breach check: when you click **Check breaches**, the client sends a
+  5-character SHA-1 prefix to `https://api.pwnedpasswords.com` (see
+  [`health.md`](health.md)).
 
 ## Build and run
 
@@ -81,6 +85,13 @@ the vault also deletes the sync mapping.
   activity. `Ctrl+Shift+L` locks immediately.
 - **TOTP**: codes are generated from a raw base32 secret or a full
   `otpauth://totp/...` URI. The detail pane shows a countdown ring.
+- **Password health**: the sidebar footer opens a local report of weak and
+  reused passwords. **Check breaches** is opt-in and uses the HIBP k-anonymity
+  range API (only a 5-character SHA-1 prefix leaves the browser). See
+  [`health.md`](health.md).
+- **Emergency access (primitives)**: the core and WASM expose encrypted
+  owner-to-contact grants with an offline waiting-period check; there is no web
+  UI or server enforcement yet. See [`emergency-access.md`](emergency-access.md).
 - **Server sync**: Settings → Server sync creates a new account for the supplied
   email on an unmodified Vaultwarden/Bearwarden server, generates the Bitwarden
   PBKDF2 authentication hash in WASM (never sent as a raw password), rebinds the
@@ -115,8 +126,9 @@ the vault also deletes the sync mapping.
 - A cross-site scripting bug, a malicious extension, or another script in the
   same origin could read an unlocked vault. Hosting must serve a strict CSP and
   no third-party scripts. The bundled `deploy/compose/Caddyfile` sends
-  `script-src 'self' 'wasm-unsafe-eval'` and `connect-src 'self'`; the theme
-  bootstrap lives in `public/theme-init.js` so the HTML has no inline script.
+  `script-src 'self' 'wasm-unsafe-eval'` and
+  `connect-src 'self' https://api.pwnedpasswords.com` (the HIBP origin is only
+  used on explicit breach-check clicks); the theme bootstrap lives in `public/theme-init.js` so the HTML has no inline script.
   `web/` renders text through React, validates link protocols, and never injects
   HTML.
 - Clipboard clearing is best-effort: the app re-reads the clipboard after 30
@@ -128,10 +140,13 @@ the vault also deletes the sync mapping.
 ## Verification
 
 - `cargo test --workspace` — workspace Rust tests (including sync API tests).
-- `node scripts/test-wasm.cjs` — 16 end-to-end checks against the Node WASM build:
+- `node scripts/test-wasm.cjs` — 19 end-to-end checks against the Node WASM build:
   create/unlock, wrong password, CRUD, rename, AAD tamper detection, import/export,
   idempotent import, generators, TOTP, identity exposure, auth hash/registration
-  keys, account-key device join, v2 blob pull/rebind/cross-vault rejection.
+  keys, account-key device join, v2 blob pull/rebind/cross-vault rejection, and
+  emergency grant create/claim.
+- `node scripts/test-health.mjs` — offline health tests for weak-password rules,
+  reuse grouping, SHA-1 vectors, k-anonymity range parsing, and request shape.
 - `node scripts/test-web-sync.mjs` — 10-stage browser sync client test against an
   in-process mock of the Vaultwarden API using the real WASM core, including
   registration, login, push/update, 404 handling, joining a fresh device from the
@@ -149,8 +164,9 @@ the vault also deletes the sync mapping.
 - Registering creates a new server account from the current vault. Joining on a
   fresh browser requires the Welcome onboarding screen (a browser that already
   holds a local vault must delete it or restore/export separately first).
-- Changing the master password is supported (re-wraps the account key). There
-  is no org-key rotation command yet; Classic Bitwarden clients do not understand
+- Changing the master password and rotating the account key are supported
+  (web, extension, CLI). There is no org-key rotation command yet; Classic
+  Bitwarden clients do not understand
   the `bw2.` account envelope or v2 cipher blobs; do not mix clients on one
   account.
 - Sync is push/pull, not delta reconciliation. Push refreshes every linked item;

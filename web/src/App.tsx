@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Dialog, Logo, Spinner, Toasts, type ToastMessage, type ToastTone } from "./components";
 import { Generator } from "./Generator";
+import { HealthPanel } from "./HealthPanel";
 import { Icon } from "./icons";
 import { ItemEditor, type EditorValues } from "./ItemEditor";
 import { Settings } from "./Settings";
@@ -68,6 +69,7 @@ export default function App() {
 	const [editor, setEditor] = useState<EditorState>(null);
 	const [showGenerator, setShowGenerator] = useState(false);
 	const [showSettings, setShowSettings] = useState(false);
+	const [showHealth, setShowHealth] = useState(false);
 	const [resetOpen, setResetOpen] = useState(false);
 	const [theme, setTheme] = useState<Theme>(() => loadTheme());
 	const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -172,6 +174,7 @@ export default function App() {
 			setEditor(null);
 			setShowGenerator(false);
 			setShowSettings(false);
+			setShowHealth(false);
 			setStatus(storeJson ? "locked" : "welcome");
 			setUnlockError(null);
 			if (idle) notify("Vault locked after 15 minutes of inactivity", "info");
@@ -569,6 +572,7 @@ export default function App() {
 					onLock={() => lockNow(false)}
 					onSettings={() => setShowSettings(true)}
 					onGenerator={() => setShowGenerator(true)}
+					onHealth={() => setShowHealth(true)}
 					notify={notify}
 				/>
 			) : null}
@@ -583,6 +587,15 @@ export default function App() {
 			) : null}
 
 			{showGenerator ? <Generator onClose={() => setShowGenerator(false)} notify={notify} /> : null}
+
+			{showHealth && session ? (
+				<HealthPanel
+					session={session}
+					items={items}
+					onSelect={(id) => setSelectedId(id)}
+					onClose={() => setShowHealth(false)}
+				/>
+			) : null}
 
 			{showSettings ? (
 				<Settings

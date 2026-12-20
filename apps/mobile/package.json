@@ -1,0 +1,21 @@
+{
+	"name": "bearwarden-mobile",
+	"private": true,
+	"version": "0.1.0",
+	"description": "Bearwarden mobile app (React Native + UniFFI shared Rust core scaffold)",
+	"license": "AGPL-3.0-only",
+	"scripts": {
+		"android": "react-native run-android",
+		"ios": "react-native run-ios",
+		"start": "react-native start",
+		"typecheck": "tsc --noEmit"
+	},
+	"dependencies": {
+		"react": "^18.3.1",
+		"react-native": "^0.76.5"
+	},
+	"devDependencies": {
+		"@types/react": "^18.3.12",
+		"typescript": "^5.7.2"
+	}
+}

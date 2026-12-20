@@ -338,4 +338,34 @@ check("produces and merges v2 cipher blobs with AAD binding", () => {
 	assert.equal(cross.failed.length, 1);
 });
 
+check("creates and claims an emergency-access grant after the delay", () => {
+	const ownerStore = wasm.createVault(PASSWORD, true);
+	const contactStore = wasm.createVault("contact password 12345", true);
+	const contact = wasm.unlockVault(contactStore, "contact password 12345");
+	const grant = wasm.createEmergencyGrant(
+		ownerStore,
+		PASSWORD,
+		contact.identityPublic(),
+		24,
+		1_700_000_000,
+	);
+	assert.ok(grant.includes("wrapped_grant_key"));
+	assert.ok(!grant.includes("account_key"));
+	// Too early is rejected.
+	assert.throws(
+		() => wasm.claimEmergencyGrant(grant, contactStore, "contact password 12345", 1_700_000_000 + 23 * 3600),
+		/not available/,
+	);
+	const payload = JSON.parse(
+		wasm.claimEmergencyGrant(grant, contactStore, "contact password 12345", 1_700_000_000 + 24 * 3600),
+	);
+	assert.equal(typeof payload.account_key, "string");
+	assert.ok(payload.owner_envelope && payload.owner_envelope.identity);
+	// A different contact cannot claim.
+	const otherStore = wasm.createVault("other password 123456", true);
+	assert.throws(
+		() => wasm.claimEmergencyGrant(grant, otherStore, "other password 123456", 1_800_000_000),
+	);
+});
+
 console.log(`\nWASM smoke: ${checks} checks passed.`);
