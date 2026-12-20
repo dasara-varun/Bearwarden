@@ -300,9 +300,13 @@ export default function App() {
 		notify("Item deleted", "ok");
 	}
 
-	async function handleImport(text: string, format: string, skipExisting: boolean) {
+	async function handleImport(data: string | Uint8Array, format: string, skipExisting: boolean) {
 		if (!session) throw new Error("Vault is locked");
-		const report = JSON.parse(session.import(format, text, skipExisting)) as ImportReport;
+		const raw =
+			typeof data === "string"
+				? session.import(format, data, skipExisting)
+				: session.importBytes(format, data, skipExisting);
+		const report = JSON.parse(raw) as ImportReport;
 		await persist(session);
 		return report;
 	}
@@ -582,6 +586,8 @@ export default function App() {
 
 			{showSettings ? (
 				<Settings
+					session={session}
+					onVaultChanged={persist}
 					meta={meta}
 					theme={theme}
 					onTheme={setTheme}

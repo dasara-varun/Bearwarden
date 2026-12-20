@@ -8,6 +8,24 @@ All notable changes to Bearwarden are documented here. The format follows
 
 ### Added
 
+- Post-quantum sharing: `OrgKeyEnvelope` with a stable random id, per-member
+  X25519 + ML-KEM-768 wraps, shared items with AAD bound to `(org_key_id,
+  item_id)`, portable `bearwarden-share` bundles (`exportShareBundle`,
+  `exportOrgBundle`, `importShareBundle`), `share` CLI subcommands, WASM
+  bindings, and a web Settings → Sharing & teams panel. See `docs/sharing.md`.
+- Master password change and account key rotation: `rotate_master_key` /
+  `rotate_account_key` in core, `changePassword` / `rotateAccountKey` in WASM,
+  `change-password` / `rotate-key` in the CLI, and Settings dialogs in the web
+  and extension clients.
+- Importers now cover Chrome `note`, LastPass `extra` (skipping `http://sn`
+  secure notes), KeePass 1.x/2.x CSV headers, KeePass 2 XML exports, 1Password
+  CSV login/non-login filtering, and 1Password `.1pux` ZIP archives
+  (`export.data`), with binary import support in WASM (`importBytes`) and the
+  web file picker.
+- Identity bundles: `IdentityPublic::from_json` accepts bare public keys or
+  signed bundles (dual signature verified); `identity --public` and
+  `identityPublic` export public keys only for sharing.
+
 - Chromium Manifest V3 popup extension (`extension/`) on the shared Rust/WASM
   core: offline vault create/unlock/CRUD/search, site-aware autofill injected on
   demand into the active tab with `activeTab` (no host permissions), live TOTP,

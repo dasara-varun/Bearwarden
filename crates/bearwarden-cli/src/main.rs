@@ -87,8 +87,12 @@ enum Command {
         #[arg(long)]
         yes: bool,
     },
-    /// Show the public hybrid identity bundle.
-    Identity,
+    /// Show the public hybrid identity bundle (or just the public keys with --public).
+    Identity {
+        /// Print only the public keys accepted by other members for sharing.
+        #[arg(long)]
+        public: bool,
+    },
     /// Print the current TOTP code for an item.
     Totp {
         /// Item name (case-insensitive).
@@ -166,9 +170,17 @@ enum ShareCommand {
     ListOrgs,
     /// Add a member to an org key.
     AddMember {
-        /// Org key index (from `share list-orgs`).
+        /// Org key id (from `share list-orgs`).
         #[arg(long)]
-        org: usize,
+        org: String,
+        /// Path to a file containing the member identity JSON.
+        member: PathBuf,
+    },
+    /// Remove a member from an org key.
+    RemoveMember {
+        /// Org key id (from `share list-orgs`).
+        #[arg(long)]
+        org: String,
         /// Path to a file containing the member identity JSON.
         member: PathBuf,
     },
@@ -176,9 +188,9 @@ enum ShareCommand {
     ShareItem {
         /// Item name (case-insensitive).
         item: String,
-        /// Org key index (from `share list-orgs`).
+        /// Org key id (from `share list-orgs`).
         #[arg(long)]
-        org: usize,
+        org: String,
     },
     /// List shared items.
     ListShares,
@@ -186,6 +198,25 @@ enum ShareCommand {
     DecryptShare {
         /// Shared item id.
         id: String,
+    },
+    /// Export an encrypted share bundle for another member.
+    ExportShare {
+        /// Shared item id.
+        id: String,
+        /// File to write (`-` for stdout).
+        file: PathBuf,
+    },
+    /// Export every shared item under one org key as a bundle.
+    ExportOrg {
+        /// Org key id.
+        org: String,
+        /// File to write (`-` for stdout).
+        file: PathBuf,
+    },
+    /// Import an encrypted share bundle from another member.
+    ImportShare {
+        /// Bundle file, or `-` for stdin.
+        file: PathBuf,
     },
     /// Stop sharing an item.
     Unshare {
@@ -226,7 +257,7 @@ fn run() -> Result<()> {
             Ok(())
         }
         Command::Remove { name, yes } => cmd_remove(&settings, &name, yes),
-        Command::Identity => cmd_identity(&settings),
+        Command::Identity { public } => cmd_identity(&settings, public),
         Command::Totp { name } => cmd_totp(&settings, &name),
         Command::Import {
             file,
@@ -332,43 +363,61 @@ fn cmd_share(settings: &Settings, command: ShareCommand) -> Result<()> {
     match command {
         ShareCommand::Create { members } => cmd_share_create(settings, &members),
         ShareCommand::ListOrgs => cmd_share_list_orgs(settings),
-        ShareCommand::AddMember { org, member } => {
-            cmd_share_add_member(settings, org, &member)
+        ShareCommand::AddMember { org, member } => cmd_share_add_member(settings, &org, &member),
+        ShareCommand::RemoveMember { org, member } => {
+            cmd_share_remove_member(settings, &org, &member)
         }
-        ShareCommand::ShareItem { item, org } => {
-            cmd_share_share_item(settings, &item, org)
-        }
+        ShareCommand::ShareItem { item, org } => cmd_share_share_item(settings, &item, &org),
         ShareCommand::ListShares => cmd_share_list_shares(settings),
         ShareCommand::DecryptShare { id } => cmd_share_decrypt(settings, &id),
+        ShareCommand::ExportShare { id, file } => cmd_share_export_share(settings, &id, &file),
+        ShareCommand::ExportOrg { org, file } => cmd_share_export_org(settings, &org, &file),
+        ShareCommand::ImportShare { file } => cmd_share_import(settings, &file),
         ShareCommand::Unshare { id } => cmd_share_unshare(settings, &id),
     }
 }
 
 fn read_identity_public(path: &Path) -> Result<IdentityPublic> {
-    let text = std::fs::read_to_string(path)
-        .with_context(|| format!("reading {}", path.display()))?;
-    let public: IdentityPublic = serde_json::from_str(&text)
-        .with_context(|| format!("parsing {} as identity JSON", path.display()))?;
-    Ok(public)
+    let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+    IdentityPublic::from_json(&bytes)
+        .with_context(|| format!("parsing {} as identity JSON", path.display()))
+}
+
+fn read_identity_text(text: &str, source: &str) -> Result<IdentityPublic> {
+    IdentityPublic::from_json(text.as_bytes())
+        .with_context(|| format!("parsing {source} as identity JSON"))
+}
+
+/// Each non-empty line may be either inline identity JSON or a path to a file
+/// containing identity JSON.
+fn read_member_list(path: &Path) -> Result<Vec<IdentityPublic>> {
+    let text =
+        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    let mut members = Vec::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if line.starts_with('{') {
+            members.push(read_identity_text(line, "inline identity")?);
+        } else {
+            members.push(read_identity_public(Path::new(line))?);
+        }
+    }
+    Ok(members)
 }
 
 fn cmd_share_create(settings: &Settings, members_path: &Path) -> Result<()> {
     let mut store = load_store(settings)?;
     let password = read_password(settings, "Master password: ", false)?;
     let account = store.unlock(&password)?;
+    let member_publics = read_member_list(members_path)?;
 
-    let text = std::fs::read_to_string(members_path)
-        .with_context(|| format!("reading {}", members_path.display()))?;
-    let member_publics: Vec<IdentityPublic> = text
-        .lines()
-        .filter(|l| !l.trim().is_empty())
-        .map(|l| read_identity_public(Path::new(l)))
-        .collect::<Result<_>>()?;
-
-    let _org_key_id = store.create_org_key(&account, &member_publics)?;
+    let org_key_id = store.create_org_key(&account, &member_publics)?;
     save_store(settings, &store)?;
     println!(
-        "Org key created with {} member(s).",
+        "Org key {org_key_id} created with {} member(s).",
         member_publics.len()
     );
     Ok(())
@@ -380,32 +429,45 @@ fn cmd_share_list_orgs(settings: &Settings) -> Result<()> {
         println!("No org keys yet.");
         return Ok(());
     }
-    for (i, org_key) in store.org_keys.iter().enumerate() {
-        println!("{i}: {} member(s)", org_key.members.len());
+    for org_key in &store.org_keys {
+        println!("{}: {} member(s)", org_key.id, org_key.members.len());
     }
     Ok(())
 }
 
-fn cmd_share_add_member(settings: &Settings, org_index: usize, member_path: &Path) -> Result<()> {
+fn cmd_share_add_member(settings: &Settings, org_key_id: &str, member_path: &Path) -> Result<()> {
     let mut store = load_store(settings)?;
     let password = read_password(settings, "Master password: ", false)?;
     let account = store.unlock(&password)?;
 
     let member = read_identity_public(member_path)?;
-    store.add_org_member(&account, org_index, &member)?;
+    store.add_org_member(&account, org_key_id, &member)?;
     save_store(settings, &store)?;
-    println!("Member added to org key {org_index}.");
+    println!("Member added to org key {org_key_id}.");
     Ok(())
 }
 
-fn cmd_share_share_item(settings: &Settings, item_name: &str, org_index: usize) -> Result<()> {
+fn cmd_share_remove_member(
+    settings: &Settings,
+    org_key_id: &str,
+    member_path: &Path,
+) -> Result<()> {
+    let mut store = load_store(settings)?;
+    let member = read_identity_public(member_path)?;
+    store.remove_org_member(org_key_id, &member)?;
+    save_store(settings, &store)?;
+    println!("Member removed from org key {org_key_id}.");
+    Ok(())
+}
+
+fn cmd_share_share_item(settings: &Settings, item_name: &str, org_key_id: &str) -> Result<()> {
     let mut store = load_store(settings)?;
     let password = read_password(settings, "Master password: ", false)?;
     let account = store.unlock(&password)?;
 
     // Find item by name.
     let (item_id, _) = store.find_login(&account, item_name)?;
-    let shared_id = store.share_item(&account, &item_id, org_index)?;
+    let shared_id = store.share_item(&account, &item_id, org_key_id)?;
     save_store(settings, &store)?;
     println!("Item '{item_name}' shared as {shared_id}.");
     Ok(())
@@ -430,6 +492,43 @@ fn cmd_share_decrypt(settings: &Settings, shared_id: &str) -> Result<()> {
     let account = store.unlock(&password)?;
     let value = store.decrypt_shared_item(&account, shared_id)?;
     println!("{}", serde_json::to_string_pretty(&value)?);
+    Ok(())
+}
+
+fn write_share_output(file: &Path, contents: &str) -> Result<()> {
+    if file == Path::new("-") {
+        println!("{contents}");
+    } else {
+        fs::write(file, contents).with_context(|| format!("writing {}", file.display()))?;
+        println!("Wrote {}", file.display());
+    }
+    Ok(())
+}
+
+fn cmd_share_export_share(settings: &Settings, shared_id: &str, file: &Path) -> Result<()> {
+    let store = load_store(settings)?;
+    let bundle = store.export_share_bundle(shared_id)?;
+    write_share_output(file, &bundle)
+}
+
+fn cmd_share_export_org(settings: &Settings, org_key_id: &str, file: &Path) -> Result<()> {
+    let store = load_store(settings)?;
+    let bundle = store.export_org_bundle(org_key_id)?;
+    write_share_output(file, &bundle)
+}
+
+fn cmd_share_import(settings: &Settings, file: &Path) -> Result<()> {
+    let mut store = load_store(settings)?;
+    let text = if file == Path::new("-") {
+        let mut buffer = String::new();
+        io::Read::read_to_string(&mut io::stdin(), &mut buffer)?;
+        buffer
+    } else {
+        fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?
+    };
+    let count = store.import_share_bundle(&text)?;
+    save_store(settings, &store)?;
+    println!("Imported {count} shared item reference(s).");
     Ok(())
 }
 
@@ -545,11 +644,15 @@ fn cmd_remove(settings: &Settings, name: &str, yes: bool) -> Result<()> {
     Ok(())
 }
 
-fn cmd_identity(settings: &Settings) -> Result<()> {
+fn cmd_identity(settings: &Settings, public_only: bool) -> Result<()> {
     let store = load_store(settings)?;
     let password = read_password(settings, "Master password: ", false)?;
     let _account = store.unlock(&password)?;
-    println!("{}", store.identity_json()?);
+    if public_only {
+        println!("{}", store.identity_public_json()?);
+    } else {
+        println!("{}", store.identity_json()?);
+    }
     Ok(())
 }
 

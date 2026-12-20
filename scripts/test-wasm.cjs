@@ -187,6 +187,67 @@ check("exposes the public identity only", () => {
 	assert.ok(!identity.includes("secret"));
 });
 
+check("shares an item through an org key and portable bundle", () => {
+	const alice = wasm.unlockVault(wasm.createVault(PASSWORD, true), PASSWORD);
+	const bob = wasm.unlockVault(wasm.createVault(PASSWORD, true), PASSWORD);
+	const itemId = alice.addLogin("Team bank", "alice", "shared-secret", "", "", "");
+	const bobIdentity = bob.identityPublic();
+	assert.ok(bobIdentity.includes("ml_kem"));
+	assert.ok(!bobIdentity.includes("seed"));
+
+	const orgId = alice.createOrgKey(JSON.stringify([JSON.parse(bobIdentity)]));
+	assert.equal(orgId.length, 32);
+	const orgKeys = JSON.parse(alice.listOrgKeys());
+	assert.equal(orgKeys.length, 1);
+	assert.equal(orgKeys[0].id, orgId);
+	assert.equal(orgKeys[0].memberCount, 1);
+	assert.equal(orgKeys[0].members[0].x25519, JSON.parse(bobIdentity).x25519);
+
+	const sharedId = alice.shareItem(itemId, orgId);
+	assert.equal(alice.listSharedItems().includes(sharedId), true);
+	// Sharing again updates in place.
+	assert.equal(alice.shareItem(itemId, orgId), sharedId);
+	assert.equal(JSON.parse(alice.listSharedItems()).length, 1);
+	assert.equal(JSON.parse(alice.decryptSharedItem(sharedId)).password, "shared-secret");
+
+	const bundle = alice.exportShareBundle(sharedId);
+	assert.ok(!bundle.includes("shared-secret"));
+	assert.ok(!bundle.includes("alice"));
+	// Bob imports the encrypted bundle and decrypts with his identity.
+	const bobStore = wasm.importShareBundle(bob.storeJson(), bundle);
+	const bobReloaded = wasm.unlockVault(bobStore, PASSWORD);
+	const plain = JSON.parse(bobReloaded.decryptSharedItem(sharedId));
+	assert.equal(plain.name, "Team bank");
+	assert.equal(plain.username, "alice");
+	assert.equal(plain.password, "shared-secret");
+
+	// A third vault that is not a member cannot decrypt.
+	const carol = wasm.unlockVault(wasm.createVault(PASSWORD, true), PASSWORD);
+	const carolReloaded = wasm.unlockVault(
+		wasm.importShareBundle(carol.storeJson(), bundle),
+		PASSWORD,
+	);
+	assert.throws(() => carolReloaded.decryptSharedItem(sharedId));
+	alice.unshareItem(sharedId);
+	assert.equal(JSON.parse(alice.listSharedItems()).length, 0);
+});
+
+check("stores, rotates, and changes the master password", () => {
+	const store = wasm.createVault(PASSWORD, true);
+	const session = wasm.unlockVault(store, PASSWORD);
+	const id = session.addLogin("Mail", "alice", "pw", "", "", "");
+	const saved = session.storeJson();
+	const changed = wasm.changePassword(saved, PASSWORD, "new correct horse staple 2", 8192, 1, 1);
+	assert.throws(() => wasm.unlockVault(changed, PASSWORD));
+	const reopened = wasm.unlockVault(changed, "new correct horse staple 2");
+	assert.equal(JSON.parse(reopened.list())[0].id, id);
+	assert.equal(JSON.parse(reopened.getLogin(id)).password, "pw");
+	assert.throws(() => wasm.rotateAccountKey(saved, "wrong password 123"));
+	const rotated = wasm.rotateAccountKey(saved, PASSWORD);
+	const reopenedRotated = wasm.unlockVault(rotated, PASSWORD);
+	assert.equal(JSON.parse(reopenedRotated.getLogin(id)).password, "pw");
+});
+
 check("derives server auth hash and registration keys", () => {
 	const store = wasm.createVault(PASSWORD, true);
 	const hash = wasm.authHash(PASSWORD, "Alice@Example.com", 1000);

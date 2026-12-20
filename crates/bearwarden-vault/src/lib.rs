@@ -13,4 +13,7 @@ pub mod store;
 
 pub use export::{ExportFormat, export};
 pub use import::{ImportFormat, ImportReport, parse};
-pub use store::{ITEM_KIND_LOGIN, Login, Result, STORE_VERSION, Store, StoredItem, VaultError};
+pub use store::{
+    ITEM_KIND_LOGIN, Login, Result, STORE_VERSION, ShareBundle, SharedItem, Store, StoredItem,
+    VaultError,
+};

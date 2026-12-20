@@ -15,8 +15,8 @@ use bearwarden_core::{
     ACCOUNT_KEY_LABEL, ACCOUNT_VERSION, AccountEnvelope, IDENTITY_LABEL, ITEM_KEY_VERSION,
     IdentityPublic, ItemContext, ItemEnvelope, KdfParams, OrgKeyEnvelope, ShareContext,
     ShareEnvelope, UnlockedAccount, add_org_member, create_account_with_params, create_org_key,
-    decrypt_shared_item, encrypt_shared_item, remove_org_member, rotate_master_key, unwrap_org_key,
-    unlock_account, validate_master_password,
+    decrypt_shared_item, encrypt_shared_item, remove_org_member, rotate_master_key, unlock_account,
+    unwrap_org_key, validate_master_password,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -134,9 +134,56 @@ pub struct Store {
 /// An item shared under an org key.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SharedItem {
+    /// Stable id of this share reference in the local vault.
     pub id: String,
+    /// Id of the org key this item is encrypted under.
     pub org_key_id: String,
     pub envelope: ShareEnvelope,
+}
+
+/// Portable encrypted share bundle: one org key envelope plus one or more
+/// shared items. It contains no plaintext; a recipient listed in the org key
+/// can decrypt the items with their own identity key.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShareBundle {
+    pub format: String,
+    pub v: u8,
+    pub org_key: OrgKeyEnvelope,
+    pub items: Vec<SharedItem>,
+}
+
+impl ShareBundle {
+    pub const FORMAT: &'static str = "bearwarden-share";
+    pub const VERSION: u8 = 1;
+
+    pub fn validate(&self) -> Result<()> {
+        if self.format != Self::FORMAT {
+            return Err(VaultError::InvalidDocument(
+                "not a bearwarden-share document",
+            ));
+        }
+        if self.v != Self::VERSION {
+            return Err(VaultError::InvalidDocument(
+                "unsupported share bundle version",
+            ));
+        }
+        self.org_key.validate()?;
+        if self.items.is_empty() {
+            return Err(VaultError::InvalidDocument("share bundle has no items"));
+        }
+        for (index, item) in self.items.iter().enumerate() {
+            item.envelope.validate()?;
+            if item.org_key_id != self.org_key.id || item.envelope.org_key_id != self.org_key.id {
+                return Err(VaultError::InvalidDocument(
+                    "share bundle item is bound to a different org key",
+                ));
+            }
+            if self.items[..index].iter().any(|other| other.id == item.id) {
+                return Err(VaultError::DuplicateId(item.id.clone()));
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Store {
@@ -212,11 +259,39 @@ impl Store {
                 return Err(VaultError::DuplicateId(item.id.clone()));
             }
         }
-        for org_key in &self.org_keys {
+        for (index, org_key) in self.org_keys.iter().enumerate() {
             org_key.validate()?;
+            if self.org_keys[..index]
+                .iter()
+                .any(|other| other.id == org_key.id)
+            {
+                return Err(VaultError::DuplicateId(org_key.id.clone()));
+            }
         }
-        for shared_item in &self.shared_items {
+        for (index, shared_item) in self.shared_items.iter().enumerate() {
             shared_item.envelope.validate()?;
+            if shared_item.org_key_id.is_empty()
+                || shared_item.envelope.org_key_id != shared_item.org_key_id
+            {
+                return Err(VaultError::InvalidDocument(
+                    "shared item is bound to a mismatched org key",
+                ));
+            }
+            if !self
+                .org_keys
+                .iter()
+                .any(|key| key.id == shared_item.org_key_id)
+            {
+                return Err(VaultError::InvalidDocument(
+                    "shared item references a missing org key",
+                ));
+            }
+            if self.shared_items[..index]
+                .iter()
+                .any(|other| other.id == shared_item.id)
+            {
+                return Err(VaultError::DuplicateId(shared_item.id.clone()));
+            }
         }
         Ok(())
     }
@@ -416,7 +491,7 @@ impl Store {
 
     /// Create a new org key. Generates a random key, wraps it under the account
     /// key for local storage, and wraps it to each member's hybrid identity.
-    /// Returns the org key id.
+    /// Returns the stable org key id.
     pub fn create_org_key(
         &mut self,
         account: &UnlockedAccount,
@@ -424,14 +499,21 @@ impl Store {
     ) -> Result<String> {
         let (envelope, _org_key) =
             create_org_key(account.account_key(), member_public_keys).map_err(VaultError::Core)?;
-        let id = Uuid::new_v4().to_string();
+        let id = envelope.id.clone();
         self.org_keys.push(envelope);
         Ok(id)
     }
 
-    /// Unwrap an org key using the account key (for the creator or any local
-    /// key holder). Returns the 32-byte org key.
-    pub fn unwrap_org_key_locally(
+    fn org_key_position(&self, org_key_id: &str) -> Result<usize> {
+        self.org_keys
+            .iter()
+            .position(|key| key.id == org_key_id)
+            .ok_or_else(|| VaultError::NotFound(format!("org key {org_key_id}")))
+    }
+
+    /// Unwrap an org key known to this vault. Tries the local account key
+    /// first (creator path), then the account's hybrid identity (member path).
+    fn org_key_for_account(
         &self,
         account: &UnlockedAccount,
         org_key_id: &str,
@@ -439,78 +521,101 @@ impl Store {
         let envelope = self
             .org_keys
             .iter()
-            .find(|e| {
-                // We can't match by id since OrgKeyEnvelope doesn't store one;
-                // match by position via the caller. For now, find by the first
-                // wrap that decrypts under the account key.
-                unwrap_key(account.account_key(), &e.org_key_wrapped, ACCOUNT_KEY_LABEL).is_ok()
-            })
-            .ok_or_else(|| VaultError::NotFound(org_key_id.to_owned()))?;
-        let org_key =
-            unwrap_key(account.account_key(), &envelope.org_key_wrapped, ACCOUNT_KEY_LABEL)?;
-        Ok(org_key)
+            .find(|key| key.id == org_key_id)
+            .ok_or_else(|| VaultError::NotFound(format!("org key {org_key_id}")))?;
+        if let Ok(org_key) = unwrap_key(
+            account.account_key(),
+            &envelope.org_key_wrapped,
+            ACCOUNT_KEY_LABEL,
+        ) {
+            return Ok(org_key);
+        }
+        let identity_secret = account.identity_secret();
+        let identity_public = identity_secret.public().map_err(VaultError::Core)?;
+        let member = envelope
+            .members
+            .iter()
+            .find(|member| member.identity_public == identity_public)
+            .ok_or_else(|| {
+                VaultError::NotFound(format!("access to org key {org_key_id} for this identity"))
+            })?;
+        unwrap_org_key(identity_secret, &member.wrapped_org_key).map_err(VaultError::Core)
     }
 
-    /// Unwrap an org key that was shared with this user. Uses the user's hybrid
-    /// identity secret to find the matching member wrap and recover the org key.
+    /// Unwrap an org key using the local account key only (the creator path).
+    pub fn unwrap_org_key_locally(
+        &self,
+        account: &UnlockedAccount,
+        org_key_id: &str,
+    ) -> Result<Zeroizing<[u8; KEY_LEN]>> {
+        let position = self.org_key_position(org_key_id)?;
+        let envelope = &self.org_keys[position];
+        unwrap_key(
+            account.account_key(),
+            &envelope.org_key_wrapped,
+            ACCOUNT_KEY_LABEL,
+        )
+        .map_err(VaultError::Core)
+    }
+
+    /// Unwrap an org key that was shared with this user's hybrid identity.
     pub fn unwrap_org_key_shared(
         &self,
         account: &UnlockedAccount,
-    ) -> Result<Option<Zeroizing<[u8; KEY_LEN]>>> {
+        org_key_id: &str,
+    ) -> Result<Zeroizing<[u8; KEY_LEN]>> {
+        let position = self.org_key_position(org_key_id)?;
+        let envelope = &self.org_keys[position];
         let identity_secret = account.identity_secret();
-        for org_key in &self.org_keys {
-            for member in &org_key.members {
-                if member.identity_public == identity_secret.public()? {
-                    return unwrap_org_key(identity_secret, &member.wrapped_org_key)
-                        .map(Some)
-                        .map_err(VaultError::Core);
-                }
-            }
-        }
-        Ok(None)
+        let identity_public = identity_secret.public().map_err(VaultError::Core)?;
+        let member = envelope
+            .members
+            .iter()
+            .find(|member| member.identity_public == identity_public)
+            .ok_or_else(|| {
+                VaultError::NotFound(format!("org key {org_key_id} for this identity"))
+            })?;
+        unwrap_org_key(identity_secret, &member.wrapped_org_key).map_err(VaultError::Core)
     }
 
-    /// Add a member to an org key by position index.
+    /// Add a member to an org key.
     pub fn add_org_member(
         &mut self,
         account: &UnlockedAccount,
-        org_key_index: usize,
+        org_key_id: &str,
         member_public_key: &IdentityPublic,
     ) -> Result<()> {
-        let envelope = self
-            .org_keys
-            .get(org_key_index)
-            .cloned()
-            .ok_or_else(|| VaultError::NotFound(format!("org key {org_key_index}")))?;
+        let position = self.org_key_position(org_key_id)?;
+        let envelope = self.org_keys[position].clone();
         let updated = add_org_member(&envelope, account.account_key(), member_public_key)
             .map_err(VaultError::Core)?;
-        self.org_keys[org_key_index] = updated;
+        self.org_keys[position] = updated;
         Ok(())
     }
 
-    /// Remove a member from an org key by position index.
+    /// Remove a member from an org key. Shares already encrypted under the org
+    /// key remain decryptable by anyone who kept the key, so rotate the org key
+    /// and re-share when access must be revoked cryptographically.
     pub fn remove_org_member(
         &mut self,
-        org_key_index: usize,
+        org_key_id: &str,
         member_public_key: &IdentityPublic,
     ) -> Result<()> {
-        let envelope = self
-            .org_keys
-            .get(org_key_index)
-            .cloned()
-            .ok_or_else(|| VaultError::NotFound(format!("org key {org_key_index}")))?;
+        let position = self.org_key_position(org_key_id)?;
+        let envelope = self.org_keys[position].clone();
         let updated = remove_org_member(&envelope, member_public_key).map_err(VaultError::Core)?;
-        self.org_keys[org_key_index] = updated;
+        self.org_keys[position] = updated;
         Ok(())
     }
 
     /// Share an existing login item under an org key. Encrypts the item under
-    /// the org key and stores the share envelope.
+    /// the org key and stores the share envelope. Re-sharing the same item
+    /// under the same org key updates the existing share in place.
     pub fn share_item(
         &mut self,
         account: &UnlockedAccount,
         item_id: &str,
-        org_key_index: usize,
+        org_key_id: &str,
     ) -> Result<String> {
         let item = self
             .items
@@ -521,20 +626,9 @@ impl Store {
         if item.kind != ITEM_KIND_LOGIN {
             return Err(VaultError::NotALogin(item_id.to_owned()));
         }
-
-        let org_key_envelope = self
-            .org_keys
-            .get(org_key_index)
-            .cloned()
-            .ok_or_else(|| VaultError::NotFound(format!("org key {org_key_index}")))?;
-
-        // Unwrap the org key locally to get the key material.
-        let org_key = unwrap_key(
-            account.account_key(),
-            &org_key_envelope.org_key_wrapped,
-            ACCOUNT_KEY_LABEL,
-        )
-        .map_err(VaultError::Core)?;
+        let position = self.org_key_position(org_key_id)?;
+        let envelope_id = self.org_keys[position].id.clone();
+        let org_key = self.org_key_for_account(account, &envelope_id)?;
 
         // Decrypt the item to get plaintext.
         let ctx = self.context(&item);
@@ -542,18 +636,32 @@ impl Store {
             .decrypt_json::<serde_json::Value>(&ctx, &item.envelope)
             .map_err(VaultError::Core)?;
 
-        // Re-encrypt under the org key.
+        // Re-encrypt under the org key, binding the AAD to the stable org key
+        // id and the original local item id.
         let share_ctx = ShareContext {
-            org_key_id: &format!("org-{org_key_index}"),
+            org_key_id: &envelope_id,
             item_id,
         };
-        let share = encrypt_shared_item(&org_key, &share_ctx, serde_json::to_vec(&plaintext)?.as_slice())
-            .map_err(VaultError::Core)?;
+        let share = encrypt_shared_item(
+            &org_key,
+            &share_ctx,
+            serde_json::to_vec(&plaintext)?.as_slice(),
+        )
+        .map_err(VaultError::Core)?;
+
+        if let Some(existing) = self
+            .shared_items
+            .iter_mut()
+            .find(|shared| shared.org_key_id == envelope_id && shared.envelope.item_id == item_id)
+        {
+            existing.envelope = share;
+            return Ok(existing.id.clone());
+        }
 
         let shared_id = Uuid::new_v4().to_string();
         self.shared_items.push(SharedItem {
             id: shared_id.clone(),
-            org_key_id: share_ctx.org_key_id.to_owned(),
+            org_key_id: envelope_id,
             envelope: share,
         });
         Ok(shared_id)
@@ -582,8 +690,88 @@ impl Store {
             .collect()
     }
 
-    /// Decrypt a shared item for the current user. Tries to unwrap the org key
-    /// using the user's identity secret, then decrypts the item.
+    /// Export an encrypted share bundle for one shared item: the org key
+    /// envelope (with member wraps) plus the item's share envelope. Safe to
+    /// send over any channel; only listed members can decrypt it.
+    pub fn export_share_bundle(&self, shared_id: &str) -> Result<String> {
+        let shared = self
+            .shared_items
+            .iter()
+            .find(|item| item.id == shared_id)
+            .ok_or_else(|| VaultError::NotFound(shared_id.to_owned()))?;
+        let org_key = self
+            .org_keys
+            .iter()
+            .find(|key| key.id == shared.org_key_id)
+            .ok_or_else(|| VaultError::NotFound(format!("org key {}", shared.org_key_id)))?;
+        let bundle = ShareBundle {
+            format: ShareBundle::FORMAT.to_owned(),
+            v: ShareBundle::VERSION,
+            org_key: org_key.clone(),
+            items: vec![shared.clone()],
+        };
+        bundle.validate()?;
+        Ok(serde_json::to_string_pretty(&bundle)?)
+    }
+
+    /// Export every shared item under one org key as a bundle (a collection).
+    pub fn export_org_bundle(&self, org_key_id: &str) -> Result<String> {
+        let position = self.org_key_position(org_key_id)?;
+        let org_key = self.org_keys[position].clone();
+        let items: Vec<SharedItem> = self
+            .shared_items
+            .iter()
+            .filter(|item| item.org_key_id == org_key_id)
+            .cloned()
+            .collect();
+        if items.is_empty() {
+            return Err(VaultError::NotFound(format!(
+                "shared items for org key {org_key_id}"
+            )));
+        }
+        let bundle = ShareBundle {
+            format: ShareBundle::FORMAT.to_owned(),
+            v: ShareBundle::VERSION,
+            org_key,
+            items,
+        };
+        bundle.validate()?;
+        Ok(serde_json::to_string_pretty(&bundle)?)
+    }
+
+    /// Import an encrypted share bundle. The org key and shared item envelopes
+    /// are validated and merged into the vault; returns how many share entries
+    /// were added or updated. Works for a member whose hybrid identity appears
+    /// in the org key envelope.
+    pub fn import_share_bundle(&mut self, bundle_json: &str) -> Result<usize> {
+        let bundle: ShareBundle = serde_json::from_str(bundle_json)?;
+        bundle.validate()?;
+        match self
+            .org_keys
+            .iter()
+            .position(|key| key.id == bundle.org_key.id)
+        {
+            Some(position) => self.org_keys[position] = bundle.org_key,
+            None => self.org_keys.push(bundle.org_key),
+        }
+        let mut changed = 0;
+        for item in bundle.items {
+            match self
+                .shared_items
+                .iter()
+                .position(|existing| existing.id == item.id)
+            {
+                Some(position) => self.shared_items[position] = item,
+                None => self.shared_items.push(item),
+            }
+            changed += 1;
+        }
+        Ok(changed)
+    }
+
+    /// Decrypt a shared item for the current user. Uses the account key when
+    /// the org key was created locally, otherwise the user's hybrid identity
+    /// secret to unwrap the org key named by the share.
     pub fn decrypt_shared_item(
         &self,
         account: &UnlockedAccount,
@@ -594,28 +782,14 @@ impl Store {
             .iter()
             .find(|item| item.id == shared_id)
             .ok_or_else(|| VaultError::NotFound(shared_id.to_owned()))?;
-
-        // Try to unwrap the org key using the user's identity secret.
-        let identity_secret = account.identity_secret();
-        let identity_public = match identity_secret.public() {
-            Ok(p) => p,
-            Err(_) => return Err(VaultError::Core(bearwarden_core::Error::InvalidKey)),
-        };
-        let org_key = self
-            .org_keys
-            .iter()
-            .find_map(|org_key| {
-                org_key.members.iter().find_map(|member| {
-                    if member.identity_public == identity_public {
-                        unwrap_org_key(identity_secret, &member.wrapped_org_key).ok()
-                    } else {
-                        None
-                    }
-                })
-            })
-            .ok_or_else(|| VaultError::NotFound("org key accessible to this user".to_owned()))?;
-
-        let plaintext = decrypt_shared_item(&org_key, &shared.envelope).map_err(VaultError::Core)?;
+        if shared.envelope.org_key_id != shared.org_key_id {
+            return Err(VaultError::InvalidDocument(
+                "shared item is bound to a different org key",
+            ));
+        }
+        let org_key = self.org_key_for_account(account, &shared.org_key_id)?;
+        let plaintext =
+            decrypt_shared_item(&org_key, &shared.envelope).map_err(VaultError::Core)?;
         serde_json::from_slice(&plaintext).map_err(VaultError::Json)
     }
 
@@ -697,9 +871,15 @@ impl Store {
         Ok(unlocked)
     }
 
-    /// Export the public hybrid identity bundle.
+    /// Export the signed public hybrid identity bundle.
     pub fn identity_json(&self) -> Result<String> {
         Ok(serde_json::to_string_pretty(&self.account.identity)?)
+    }
+
+    /// Export only the public hybrid identity keys (the minimal JSON others
+    /// need to wrap org keys to this account).
+    pub fn identity_public_json(&self) -> Result<String> {
+        Ok(serde_json::to_string_pretty(&self.account.identity.public)?)
     }
 
     /// In-memory copy with every secret-bearing string zeroized on drop.
@@ -1050,5 +1230,128 @@ mod tests {
                 .rotate_account_key("wrong password, long enough")
                 .is_err()
         );
+    }
+
+    #[test]
+    fn org_key_share_bundle_round_trip_between_users() {
+        let (mut alice, alice_account) = vault();
+        let (mut bob, bob_account) = vault();
+        let (mut carol, carol_account) = vault();
+
+        let item_id = alice
+            .add_login(
+                &alice_account,
+                Login {
+                    name: "Team bank".into(),
+                    username: "alice".into(),
+                    password: "shared-secret".into(),
+                    ..Login::default()
+                },
+            )
+            .unwrap();
+
+        let org_id = alice
+            .create_org_key(&alice_account, &[bob_account.identity_public().clone()])
+            .unwrap();
+        assert_eq!(alice.org_keys[0].id, org_id);
+        let shared_id = alice.share_item(&alice_account, &item_id, &org_id).unwrap();
+
+        // The creator can decrypt the shared copy through the account key.
+        let plain: serde_json::Value = alice
+            .decrypt_shared_item(&alice_account, &shared_id)
+            .unwrap();
+        assert_eq!(plain["password"], "shared-secret");
+
+        // Re-sharing the same item under the same org key updates in place.
+        let again = alice.share_item(&alice_account, &item_id, &org_id).unwrap();
+        assert_eq!(again, shared_id);
+        assert_eq!(alice.shared_items.len(), 1);
+
+        let bundle = alice.export_share_bundle(&shared_id).unwrap();
+        assert!(!bundle.contains("shared-secret"));
+
+        // Bob is a listed member and can import + decrypt.
+        let imported = bob.import_share_bundle(&bundle).unwrap();
+        assert_eq!(imported, 1);
+        let bob_plain: serde_json::Value =
+            bob.decrypt_shared_item(&bob_account, &shared_id).unwrap();
+        assert_eq!(bob_plain["username"], "alice");
+
+        // Carol is not a member: import is allowed (it is only ciphertext) but
+        // decryption fails closed.
+        let imported = carol.import_share_bundle(&bundle).unwrap();
+        assert_eq!(imported, 1);
+        assert!(
+            carol
+                .decrypt_shared_item(&carol_account, &shared_id)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn shared_items_use_their_named_org_key() {
+        let (mut alice, alice_account) = vault();
+        let item_id = alice.add_login(&alice_account, Login::new("Mail")).unwrap();
+        let first = alice.create_org_key(&alice_account, &[]).unwrap();
+        let second = alice.create_org_key(&alice_account, &[]).unwrap();
+        assert_ne!(first, second);
+
+        let shared_first = alice.share_item(&alice_account, &item_id, &first).unwrap();
+        let shared_second = alice.share_item(&alice_account, &item_id, &second).unwrap();
+        assert_ne!(shared_first, shared_second);
+        assert_eq!(alice.shared_items.len(), 2);
+        assert_eq!(alice.shared_items[0].envelope.org_key_id, first);
+        assert_eq!(alice.shared_items[1].envelope.org_key_id, second);
+
+        alice
+            .decrypt_shared_item(&alice_account, &shared_first)
+            .unwrap();
+        alice
+            .decrypt_shared_item(&alice_account, &shared_second)
+            .unwrap();
+
+        // Removing the member wrap and adding again works by org key id.
+        let (_, bob_account) = vault();
+        alice
+            .add_org_member(&alice_account, &first, bob_account.identity_public())
+            .unwrap();
+        assert_eq!(alice.org_keys[0].members.len(), 1);
+        alice
+            .remove_org_member(&first, bob_account.identity_public())
+            .unwrap();
+        assert!(alice.org_keys[0].members.is_empty());
+    }
+
+    #[test]
+    fn share_bundle_validation_rejects_mismatched_org_key() {
+        let (mut alice, alice_account) = vault();
+        let item_id = alice.add_login(&alice_account, Login::new("Mail")).unwrap();
+        let first = alice.create_org_key(&alice_account, &[]).unwrap();
+        alice.create_org_key(&alice_account, &[]).unwrap();
+        let shared_id = alice.share_item(&alice_account, &item_id, &first).unwrap();
+        let mut bundle: serde_json::Value =
+            serde_json::from_str(&alice.export_share_bundle(&shared_id).unwrap()).unwrap();
+        bundle["items"][0]["org_key_id"] = serde_json::json!("different");
+        let (mut bob, _) = vault();
+        assert!(bob.import_share_bundle(&bundle.to_string()).is_err());
+
+        let mut bundle: serde_json::Value =
+            serde_json::from_str(&alice.export_share_bundle(&shared_id).unwrap()).unwrap();
+        bundle["items"][0]["envelope"]["org_key_id"] = serde_json::json!("different");
+        assert!(bob.import_share_bundle(&bundle.to_string()).is_err());
+    }
+
+    #[test]
+    fn export_org_bundle_contains_collection() {
+        let (mut alice, alice_account) = vault();
+        let one = alice.add_login(&alice_account, Login::new("One")).unwrap();
+        let two = alice.add_login(&alice_account, Login::new("Two")).unwrap();
+        let org_id = alice.create_org_key(&alice_account, &[]).unwrap();
+        alice.share_item(&alice_account, &one, &org_id).unwrap();
+        alice.share_item(&alice_account, &two, &org_id).unwrap();
+        let bundle: serde_json::Value =
+            serde_json::from_str(&alice.export_org_bundle(&org_id).unwrap()).unwrap();
+        assert_eq!(bundle["items"].as_array().unwrap().len(), 2);
+        assert_eq!(bundle["format"], "bearwarden-share");
     }
 }

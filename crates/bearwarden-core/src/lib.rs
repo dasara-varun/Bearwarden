@@ -43,10 +43,10 @@ pub use totp::{TotpAlgorithm, TotpConfig};
 pub use vault::{
     ACCOUNT_KEY_LABEL, ACCOUNT_VERSION, AccountEnvelope, IDENTITY_LABEL, ITEM_KEY_VERSION,
     ITEM_VERSION, ItemContext, ItemEnvelope, ItemEnvelopeRef, MemberWrap, NewAccount,
-    OrgKeyEnvelope, ShareContext, ShareEnvelope, UnlockedAccount, create_account,
-    create_account_with_params, add_org_member, create_org_key, decrypt_item,
-    decrypt_shared_item, encrypt_item, encrypt_shared_item, remove_org_member,
-    rotate_account_key, rotate_master_key, unwrap_org_key, unlock_account,
+    OrgKeyEnvelope, ShareContext, ShareEnvelope, UnlockedAccount, add_org_member, create_account,
+    create_account_with_params, create_org_key, decrypt_item, decrypt_shared_item, encrypt_item,
+    encrypt_shared_item, remove_org_member, rotate_account_key, rotate_master_key, unlock_account,
+    unwrap_org_key,
 };
 
 /// The current Bearwarden vault format version.

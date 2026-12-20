@@ -9,9 +9,7 @@
 
 use bearwarden_api::{CipherBlob, RegistrationKeys, RemoteCipher, decode_account_key};
 use bearwarden_core::generator::{generate_passphrase, generate_password};
-use bearwarden_core::{
-    IdentityPublic, KdfParams, TotpConfig,
-};
+use bearwarden_core::{IdentityPublic, KdfParams, TotpConfig};
 use bearwarden_vault::{ExportFormat, ImportFormat, Login, Store};
 use serde_json::json;
 use wasm_bindgen::prelude::*;
@@ -175,8 +173,66 @@ pub fn rotate_account_key_js(store_json: &str, password: &str) -> Result<String,
     store.to_json_compact().map_err(js_err)
 }
 
+fn list_org_keys_json(store: &Store) -> Result<String, JsError> {
+    let org_keys: Vec<_> = store
+        .org_keys
+        .iter()
+        .map(|envelope| {
+            let members: Vec<_> = envelope
+                .members
+                .iter()
+                .map(|member| &member.identity_public)
+                .collect();
+            serde_json::json!({
+                "id": envelope.id,
+                "memberCount": envelope.members.len(),
+                "members": members,
+            })
+        })
+        .collect();
+    serde_json::to_string(&org_keys).map_err(js_err)
+}
+
+fn list_shared_items_json(store: &Store) -> Result<String, JsError> {
+    let items: Vec<_> = store
+        .shared_items
+        .iter()
+        .map(|item| {
+            serde_json::json!({
+                "id": item.id,
+                "orgKeyId": item.org_key_id,
+                "itemId": item.envelope.item_id,
+            })
+        })
+        .collect();
+    serde_json::to_string(&items).map_err(js_err)
+}
+
+fn parse_member_identity(json: &str) -> Result<IdentityPublic, JsError> {
+    IdentityPublic::from_json(json.as_bytes())
+        .map_err(|e| JsError::new(&format!("invalid member identity JSON: {e}")))
+}
+
+fn parse_member_identity_list(json: &str) -> Result<Vec<IdentityPublic>, JsError> {
+    let values: Vec<serde_json::Value> = serde_json::from_str(json)
+        .map_err(|e| JsError::new(&format!("invalid member public keys: {e}")))?;
+    values
+        .iter()
+        .map(|value| parse_member_identity(&value.to_string()))
+        .collect()
+}
+
+/// The public hybrid identity keys for this vault (safe to share so others can
+/// wrap org keys to you).
+#[wasm_bindgen(js_name = publicIdentity)]
+pub fn public_identity_js(store_json: &str) -> Result<String, JsError> {
+    let store = Store::from_json_str(store_json).map_err(js_err)?;
+    store.identity_public_json().map_err(js_err)
+}
+
 /// Create a new org key. Wraps the org key under the account key (derived from
-/// `password`) and to each member's hybrid identity. Returns the org key JSON.
+/// `password`) and to each member's hybrid identity. Returns
+/// `{ "storeJson": ..., "orgKeyId": ... }`.
 #[wasm_bindgen(js_name = createOrgKey)]
 pub fn create_org_key_js(
     store_json: &str,
@@ -185,74 +241,80 @@ pub fn create_org_key_js(
 ) -> Result<String, JsError> {
     let mut store = Store::from_json_str(store_json).map_err(js_err)?;
     let account = store.unlock(password).map_err(js_err)?;
-    let members: Vec<IdentityPublic> = serde_json::from_str(member_public_keys_json)
-        .map_err(|e| JsError::new(&format!("invalid member public keys: {e}")))?;
-    let _org_key_id = store
-        .create_org_key(&account, &members)
-        .map_err(js_err)?;
-    Ok(store.to_json_compact().map_err(js_err)?)
+    let members = parse_member_identity_list(member_public_keys_json)?;
+    let org_key_id = store.create_org_key(&account, &members).map_err(js_err)?;
+    let result = json!({
+        "storeJson": store.to_json_compact().map_err(js_err)?,
+        "orgKeyId": org_key_id,
+    });
+    Ok(result.to_string())
 }
 
-/// List org keys as JSON array of {id, memberCount}.
+/// List org keys as JSON array of `{id, memberCount}`.
 #[wasm_bindgen(js_name = listOrgKeys)]
 pub fn list_org_keys_js(store_json: &str) -> Result<String, JsError> {
     let store = Store::from_json_str(store_json).map_err(js_err)?;
-    let org_keys: Vec<_> = store
-        .org_keys
-        .iter()
-        .enumerate()
-        .map(|(i, e)| {
-            serde_json::json!({
-                "index": i,
-                "memberCount": e.members.len(),
-            })
-        })
-        .collect();
-    Ok(serde_json::to_string(&org_keys).map_err(js_err)?)
+    list_org_keys_json(&store)
 }
 
-/// Unwrap org keys shared with this user. Returns JSON array of unwrapped org keys.
-#[wasm_bindgen(js_name = unwrapOrgKeysShared)]
-pub fn unwrap_org_keys_shared_js(store_json: &str, password: &str) -> Result<String, JsError> {
-    let store = Store::from_json_str(store_json).map_err(js_err)?;
+/// Add a member identity to an org key. Returns the updated store JSON.
+#[wasm_bindgen(js_name = addOrgMember)]
+pub fn add_org_member_js(
+    store_json: &str,
+    password: &str,
+    org_key_id: &str,
+    member_identity_json: &str,
+) -> Result<String, JsError> {
+    let mut store = Store::from_json_str(store_json).map_err(js_err)?;
     let account = store.unlock(password).map_err(js_err)?;
-    let keys = store
-        .unwrap_org_key_shared(&account)
-        .map_err(js_err)?
-        .into_iter()
-        .map(|k| serde_json::to_string(&k.as_ref()).map_err(js_err))
-        .collect::<Result<Vec<_>, JsError>>()?;
-    Ok(serde_json::to_string(&keys).map_err(js_err)?)
+    let member = parse_member_identity(member_identity_json)?;
+    store
+        .add_org_member(&account, org_key_id, &member)
+        .map_err(js_err)?;
+    store.to_json_compact().map_err(js_err)
 }
 
-/// Share an item under an org key. Returns the shared item id.
+/// Remove a member identity from an org key. Returns the updated store JSON.
+#[wasm_bindgen(js_name = removeOrgMember)]
+pub fn remove_org_member_js(
+    store_json: &str,
+    org_key_id: &str,
+    member_identity_json: &str,
+) -> Result<String, JsError> {
+    let mut store = Store::from_json_str(store_json).map_err(js_err)?;
+    let member = parse_member_identity(member_identity_json)?;
+    store
+        .remove_org_member(org_key_id, &member)
+        .map_err(js_err)?;
+    store.to_json_compact().map_err(js_err)
+}
+
+/// Share an item under an org key. Returns
+/// `{ "storeJson": ..., "sharedId": ... }`.
 #[wasm_bindgen(js_name = shareItem)]
 pub fn share_item_js(
     store_json: &str,
     password: &str,
     item_id: &str,
-    org_key_index: u32,
+    org_key_id: &str,
 ) -> Result<String, JsError> {
     let mut store = Store::from_json_str(store_json).map_err(js_err)?;
     let account = store.unlock(password).map_err(js_err)?;
-    let _shared_id = store
-        .share_item(&account, item_id, org_key_index as usize)
+    let shared_id = store
+        .share_item(&account, item_id, org_key_id)
         .map_err(js_err)?;
-    Ok(store.to_json_compact().map_err(js_err)?)
+    let result = json!({
+        "storeJson": store.to_json_compact().map_err(js_err)?,
+        "sharedId": shared_id,
+    });
+    Ok(result.to_string())
 }
 
-/// List shared items as JSON array of {id, orgKeyId}.
+/// List shared items as JSON array of `{id, orgKeyId, itemId}`.
 #[wasm_bindgen(js_name = listSharedItems)]
 pub fn list_shared_items_js(store_json: &str) -> Result<String, JsError> {
     let store = Store::from_json_str(store_json).map_err(js_err)?;
-    let items: Vec<_> = store
-        .list_shared_items()
-        .into_iter()
-        .map(|(id, org_key_id)| {
-            serde_json::json!({ "id": id, "orgKeyId": org_key_id })
-        })
-        .collect();
-    Ok(serde_json::to_string(&items).map_err(js_err)?)
+    list_shared_items_json(&store)
 }
 
 /// Decrypt a shared item. Returns the decrypted item JSON.
@@ -264,16 +326,40 @@ pub fn decrypt_shared_item_js(
 ) -> Result<String, JsError> {
     let store = Store::from_json_str(store_json).map_err(js_err)?;
     let account = store.unlock(password).map_err(js_err)?;
-    let value = store.decrypt_shared_item(&account, shared_id).map_err(js_err)?;
-    Ok(serde_json::to_string(&value).map_err(js_err)?)
+    let value = store
+        .decrypt_shared_item(&account, shared_id)
+        .map_err(js_err)?;
+    serde_json::to_string(&value).map_err(js_err)
 }
 
-/// Stop sharing an item.
+/// Stop sharing an item. Returns the updated store JSON.
 #[wasm_bindgen(js_name = unshareItem)]
 pub fn unshare_item_js(store_json: &str, shared_id: &str) -> Result<String, JsError> {
     let mut store = Store::from_json_str(store_json).map_err(js_err)?;
     store.unshare_item(shared_id).map_err(js_err)?;
-    Ok(store.to_json_compact().map_err(js_err)?)
+    store.to_json_compact().map_err(js_err)
+}
+
+/// Export an encrypted share bundle for one shared item.
+#[wasm_bindgen(js_name = exportShareBundle)]
+pub fn export_share_bundle_js(store_json: &str, shared_id: &str) -> Result<String, JsError> {
+    let store = Store::from_json_str(store_json).map_err(js_err)?;
+    store.export_share_bundle(shared_id).map_err(js_err)
+}
+
+/// Export every shared item under an org key as an encrypted bundle.
+#[wasm_bindgen(js_name = exportOrgBundle)]
+pub fn export_org_bundle_js(store_json: &str, org_key_id: &str) -> Result<String, JsError> {
+    let store = Store::from_json_str(store_json).map_err(js_err)?;
+    store.export_org_bundle(org_key_id).map_err(js_err)
+}
+
+/// Import an encrypted share bundle. Returns the updated store JSON.
+#[wasm_bindgen(js_name = importShareBundle)]
+pub fn import_share_bundle_js(store_json: &str, bundle_json: &str) -> Result<String, JsError> {
+    let mut store = Store::from_json_str(store_json).map_err(js_err)?;
+    store.import_share_bundle(bundle_json).map_err(js_err)?;
+    store.to_json_compact().map_err(js_err)
 }
 
 /// An unlocked vault held in browser memory. Dropping it drops the account key.
@@ -404,17 +490,16 @@ impl Session {
         Ok(())
     }
 
-    /// Import logins from text. Returns `{added, skipped}` as JSON.
-    #[wasm_bindgen(js_name = import)]
-    pub fn import(
+    fn import_inner(
         &mut self,
         format: &str,
-        text: &str,
+        bytes: &[u8],
         skip_existing: bool,
     ) -> Result<String, JsError> {
-        let format = ImportFormat::parse(format)
-            .ok_or_else(|| JsError::new("format must be bearwarden, bitwarden, or csv"))?;
-        let report = bearwarden_vault::parse(format, text.as_bytes()).map_err(js_err)?;
+        let format = ImportFormat::parse(format).ok_or_else(|| {
+            JsError::new("format must be bearwarden, bitwarden, csv, keepass-xml, or 1pux")
+        })?;
+        let report = bearwarden_vault::parse(format, bytes).map_err(js_err)?;
         let existing: Vec<(String, String)> = if skip_existing {
             self.store
                 .list_logins(&self.account)
@@ -442,6 +527,29 @@ impl Session {
         Ok(json!({ "added": added, "skipped": skipped }).to_string())
     }
 
+    /// Import logins from text. Returns `{added, skipped}` as JSON.
+    #[wasm_bindgen(js_name = import)]
+    pub fn import(
+        &mut self,
+        format: &str,
+        text: &str,
+        skip_existing: bool,
+    ) -> Result<String, JsError> {
+        self.import_inner(format, text.as_bytes(), skip_existing)
+    }
+
+    /// Import logins from raw bytes (for binary formats such as 1PUX ZIP
+    /// archives). Returns `{added, skipped}` as JSON.
+    #[wasm_bindgen(js_name = importBytes)]
+    pub fn import_bytes(
+        &mut self,
+        format: &str,
+        bytes: &[u8],
+        skip_existing: bool,
+    ) -> Result<String, JsError> {
+        self.import_inner(format, bytes, skip_existing)
+    }
+
     /// Plaintext export. The UI must confirm and warn before showing this.
     #[wasm_bindgen(js_name = export)]
     pub fn export(&self, format: &str) -> Result<String, JsError> {
@@ -455,6 +563,107 @@ impl Session {
     #[wasm_bindgen(js_name = identity)]
     pub fn identity(&self) -> Result<String, JsError> {
         self.store.identity_json().map_err(js_err)
+    }
+
+    /// Public hybrid identity keys only, for sharing with other members.
+    #[wasm_bindgen(js_name = identityPublic)]
+    pub fn identity_public(&self) -> Result<String, JsError> {
+        self.store.identity_public_json().map_err(js_err)
+    }
+
+    /// List org keys as JSON array of `{id, memberCount}`.
+    #[wasm_bindgen(js_name = listOrgKeys)]
+    pub fn list_org_keys(&self) -> Result<String, JsError> {
+        list_org_keys_json(&self.store)
+    }
+
+    /// Create a new org key and return its id.
+    #[wasm_bindgen(js_name = createOrgKey)]
+    pub fn create_org_key(&mut self, member_public_keys_json: &str) -> Result<String, JsError> {
+        let members = parse_member_identity_list(member_public_keys_json)?;
+        self.store
+            .create_org_key(&self.account, &members)
+            .map_err(js_err)
+    }
+
+    /// Add a member identity to an org key. Returns the updated store JSON.
+    #[wasm_bindgen(js_name = addOrgMember)]
+    pub fn add_org_member(
+        &mut self,
+        org_key_id: &str,
+        member_identity_json: &str,
+    ) -> Result<String, JsError> {
+        let member = parse_member_identity(member_identity_json)?;
+        self.store
+            .add_org_member(&self.account, org_key_id, &member)
+            .map_err(js_err)?;
+        self.store.to_json_compact().map_err(js_err)
+    }
+
+    /// Remove a member identity from an org key. Returns the updated store JSON.
+    #[wasm_bindgen(js_name = removeOrgMember)]
+    pub fn remove_org_member(
+        &mut self,
+        org_key_id: &str,
+        member_identity_json: &str,
+    ) -> Result<String, JsError> {
+        let member = parse_member_identity(member_identity_json)?;
+        self.store
+            .remove_org_member(org_key_id, &member)
+            .map_err(js_err)?;
+        self.store.to_json_compact().map_err(js_err)
+    }
+
+    /// Share a login under an org key and return the share id.
+    #[wasm_bindgen(js_name = shareItem)]
+    pub fn share_item(&mut self, item_id: &str, org_key_id: &str) -> Result<String, JsError> {
+        self.store
+            .share_item(&self.account, item_id, org_key_id)
+            .map_err(js_err)
+    }
+
+    /// List shared items as JSON array of `{id, orgKeyId, itemId}`.
+    #[wasm_bindgen(js_name = listSharedItems)]
+    pub fn list_shared_items(&self) -> Result<String, JsError> {
+        list_shared_items_json(&self.store)
+    }
+
+    /// Decrypt a shared item, returning the login JSON.
+    #[wasm_bindgen(js_name = decryptSharedItem)]
+    pub fn decrypt_shared_item(&self, shared_id: &str) -> Result<String, JsError> {
+        let value = self
+            .store
+            .decrypt_shared_item(&self.account, shared_id)
+            .map_err(js_err)?;
+        serde_json::to_string(&value).map_err(js_err)
+    }
+
+    /// Stop sharing an item.
+    #[wasm_bindgen(js_name = unshareItem)]
+    pub fn unshare_item(&mut self, shared_id: &str) -> Result<(), JsError> {
+        self.store.unshare_item(shared_id).map_err(js_err)
+    }
+
+    /// Export an encrypted share bundle for one shared item.
+    #[wasm_bindgen(js_name = exportShareBundle)]
+    pub fn export_share_bundle(&self, shared_id: &str) -> Result<String, JsError> {
+        self.store.export_share_bundle(shared_id).map_err(js_err)
+    }
+
+    /// Export every shared item under an org key as an encrypted bundle.
+    #[wasm_bindgen(js_name = exportOrgBundle)]
+    pub fn export_org_bundle(&self, org_key_id: &str) -> Result<String, JsError> {
+        self.store.export_org_bundle(org_key_id).map_err(js_err)
+    }
+
+    /// Import an encrypted share bundle. Returns the number of shares merged.
+    #[wasm_bindgen(js_name = importShareBundle)]
+    pub fn import_share_bundle(&mut self, bundle_json: &str) -> Result<u32, JsError> {
+        let count = self
+            .store
+            .import_share_bundle(bundle_json)
+            .map_err(js_err)?;
+        Ok(count as u32)
     }
 
     /// The owner id bound into every item's AAD.

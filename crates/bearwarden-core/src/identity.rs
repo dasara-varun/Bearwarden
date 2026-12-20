@@ -40,6 +40,21 @@ pub struct IdentityPublic {
 }
 
 impl IdentityPublic {
+    /// Parse either a bare public identity or a signed identity bundle. Signed
+    /// bundles must verify under both the Ed25519 and ML-DSA-65 keys.
+    pub fn from_json(bytes: &[u8]) -> Result<Self> {
+        let value: serde_json::Value = serde_json::from_slice(bytes)?;
+        if value.get("public").is_some() {
+            let bundle: IdentityBundle = serde_json::from_value(value)?;
+            bundle.verify()?;
+            Ok(bundle.public)
+        } else {
+            let public: IdentityPublic = serde_json::from_value(value)?;
+            public.validate()?;
+            Ok(public)
+        }
+    }
+
     pub fn validate(&self) -> Result<()> {
         if self.v != IDENTITY_VERSION {
             return Err(Error::UnsupportedVersion(self.v));

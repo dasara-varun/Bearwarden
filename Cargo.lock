@@ -215,6 +215,7 @@ version = "0.1.0"
 dependencies = [
  "bearwarden-core",
  "csv",
+ "flate2",
  "serde",
  "serde_json",
  "tempfile",

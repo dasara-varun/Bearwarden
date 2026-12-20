@@ -63,8 +63,16 @@ the vault also deletes the sync mapping.
 - **Add / edit**: each item gets its own AES-256-GCM data key, wrapped to the
   account key, with AAD bound to owner, item id, kind, and key version.
 - **Delete**: removes the item and rewrites the document.
-- **Import**: Bitwarden JSON, generic CSV (1Password / LastPass / Chrome), and
-  Bearwarden exports. `skip_existing` compares name + username.
+- **Import**: Bitwarden JSON/CSV, 1Password CSV and 1PUX, LastPass CSV, Chrome
+  CSV, KeePass CSV and KeePass 2 XML, and Bearwarden exports. Non-login rows
+  (cards, identities, secure notes) are skipped. `skip_existing` compares name +
+  username.
+- **Sharing & teams**: Settings → Sharing & teams creates org keys wrapped to
+  member hybrid identities, shares logins under an org key, decrypts shared
+  items with the account identity, and exports/imports encrypted
+  `bearwarden-share` bundles. See [`sharing.md`](sharing.md).
+- **Change master password**: Settings → Security re-wraps the account key with
+  a new master key. Items are not re-encrypted.
 - **Export**: Bitwarden JSON/CSV, plain CSV, and Bearwarden JSON. Plaintext
   exports require typing `EXPORT`; the UI warns that the file is unencrypted.
 - **Encrypted backup**: downloads `vault.json`. It is already encrypted and still
@@ -141,9 +149,10 @@ the vault also deletes the sync mapping.
 - Registering creates a new server account from the current vault. Joining on a
   fresh browser requires the Welcome onboarding screen (a browser that already
   holds a local vault must delete it or restore/export separately first).
-- Changing the account master password or rotating account keys is not
-  implemented. Classic Bitwarden clients do not understand the `bw2.` account
-  envelope or v2 cipher blobs; do not mix clients on one account.
+- Changing the master password is supported (re-wraps the account key). There
+  is no org-key rotation command yet; Classic Bitwarden clients do not understand
+  the `bw2.` account envelope or v2 cipher blobs; do not mix clients on one
+  account.
 - Sync is push/pull, not delta reconciliation. Push refreshes every linked item;
   pull adds missing items and keeps local copies of existing ids. Deletes do not
   propagate, and concurrent edits are not surfaced.

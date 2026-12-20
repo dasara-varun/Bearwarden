@@ -1607,6 +1607,137 @@ kbd {
 	width: 100%;
 }
 
+.sharing-panel {
+	display: flex;
+	flex-direction: column;
+	gap: 14px;
+	width: 100%;
+}
+
+.sharing-block {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	align-items: flex-start;
+	width: 100%;
+	padding: 12px;
+	border: 1px solid var(--border);
+	border-radius: 10px;
+	background: var(--sunken);
+}
+
+.sharing-block h4 {
+	font-size: 0.86rem;
+	font-weight: 650;
+	letter-spacing: -0.01em;
+}
+
+.sharing-block textarea {
+	width: 100%;
+	font-family: var(--font-mono);
+	font-size: 0.74rem;
+	min-height: 58px;
+	resize: vertical;
+}
+
+.sharing-block select {
+	max-width: 100%;
+}
+
+.sharing-identity {
+	opacity: 0.85;
+}
+
+.sharing-inline {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	align-items: center;
+	width: 100%;
+}
+
+.sharing-list,
+.sharing-members {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	width: 100%;
+}
+
+.sharing-item {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding: 10px;
+	border: 1px solid var(--border);
+	border-radius: 8px;
+	background: var(--raised);
+}
+
+.sharing-meta {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 6px 10px;
+	width: 100%;
+}
+
+.sharing-code {
+	font-family: var(--font-mono);
+	font-size: 0.75rem;
+	word-break: break-all;
+}
+
+.sharing-members li {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+}
+
+.sharing-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+
+.sharing-decrypted {
+	width: 100%;
+	padding: 10px;
+	border: 1px solid var(--border-strong);
+	border-radius: 8px;
+	background: var(--raised);
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.sharing-decrypted dl {
+	margin: 0;
+	display: grid;
+	grid-template-columns: max-content 1fr;
+	gap: 6px 12px;
+	font-size: 0.84rem;
+	align-items: center;
+}
+
+.sharing-decrypted dt {
+	color: var(--text-3);
+}
+
+.sharing-decrypted dd {
+	margin: 0;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex-wrap: wrap;
+	word-break: break-word;
+}
+
 .danger-zone h3 {
 	color: var(--danger);
 }

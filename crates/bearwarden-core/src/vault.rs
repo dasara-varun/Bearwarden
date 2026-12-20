@@ -303,6 +303,9 @@ pub fn encrypt_item(
 /// local storage, and wrapped to each member's hybrid identity for distribution.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OrgKeyEnvelope {
+    /// Stable public identifier bound into shared-item AAD and used to select
+    /// the right key when a vault holds several org keys.
+    pub id: String,
     pub v: u8,
     pub org_key_wrapped: WrappedKey,
     pub members: Vec<MemberWrap>,
@@ -322,6 +325,9 @@ impl OrgKeyEnvelope {
     pub fn validate(&self) -> Result<()> {
         if self.v != Self::VERSION {
             return Err(Error::UnsupportedVersion(self.v));
+        }
+        if self.id.is_empty() || self.id.len() > 128 {
+            return Err(Error::InvalidData("invalid org key id".to_owned()));
         }
         self.org_key_wrapped.validate()?;
         for member in &self.members {
@@ -382,16 +388,23 @@ impl ShareContext<'_> {
     fn dek_aad(&self) -> Vec<u8> {
         crate::util::aad(
             ITEM_DEK_LABEL,
-            &[
-                self.org_key_id.as_bytes(),
-                self.item_id.as_bytes(),
-            ],
+            &[self.org_key_id.as_bytes(), self.item_id.as_bytes()],
         )
     }
 }
 
-/// Create a new org key: generate a random key, wrap it under `account_key`
-/// for local storage, and wrap it to each member's hybrid identity.
+fn random_org_key_id() -> Result<String> {
+    let bytes = random_array::<16>()?;
+    let mut id = String::with_capacity(32);
+    for byte in bytes {
+        use std::fmt::Write as _;
+        let _ = write!(id, "{byte:02x}");
+    }
+    Ok(id)
+}
+
+/// Create a new org key: generate a random key and id, wrap the key under
+/// `account_key` for local storage, and wrap it to each member's hybrid identity.
 pub fn create_org_key(
     account_key: &[u8; KEY_LEN],
     members: &[IdentityPublic],
@@ -410,6 +423,7 @@ pub fn create_org_key(
 
     Ok((
         OrgKeyEnvelope {
+            id: random_org_key_id()?,
             v: OrgKeyEnvelope::VERSION,
             org_key_wrapped,
             members: member_wraps,
@@ -445,6 +459,7 @@ pub fn add_org_member(
     });
 
     Ok(OrgKeyEnvelope {
+        id: envelope.id.clone(),
         v: envelope.v,
         org_key_wrapped: envelope.org_key_wrapped.clone(),
         members,
@@ -466,6 +481,7 @@ pub fn remove_org_member(
         return Err(Error::InvalidData("member not in org key".to_owned()));
     }
     Ok(OrgKeyEnvelope {
+        id: envelope.id.clone(),
         v: envelope.v,
         org_key_wrapped: envelope.org_key_wrapped.clone(),
         members,
@@ -492,10 +508,7 @@ pub fn encrypt_shared_item(
 }
 
 /// Decrypt a shared item. Unwraps the DEK under the org key, then opens the payload.
-pub fn decrypt_shared_item(
-    org_key: &[u8; KEY_LEN],
-    envelope: &ShareEnvelope,
-) -> Result<Vec<u8>> {
+pub fn decrypt_shared_item(org_key: &[u8; KEY_LEN], envelope: &ShareEnvelope) -> Result<Vec<u8>> {
     envelope.validate()?;
     let ctx = envelope.context();
     let dek = unwrap_key(org_key, &envelope.wrapped_dek, &ctx.dek_aad())?;
@@ -644,16 +657,15 @@ pub(crate) fn item_context() -> ItemContext<'static> {
 #[cfg(test)]
 mod tests {
     use super::{
-        ItemContext, ItemEnvelope, ItemEnvelopeRef, create_account, create_org_key,
-        add_org_member, decrypt_item, decrypt_shared_item, encrypt_item, encrypt_shared_item,
-        item_context, remove_org_member, rotate_account_key, rotate_master_key, unlock_account,
-        unwrap_org_key,
+        ItemContext, ItemEnvelope, ItemEnvelopeRef, add_org_member, create_account, create_org_key,
+        decrypt_item, decrypt_shared_item, encrypt_item, encrypt_shared_item, item_context,
+        remove_org_member, rotate_account_key, rotate_master_key, unlock_account, unwrap_org_key,
     };
     use crate::aead::unwrap_key;
     use crate::error::Error;
     use crate::identity::IdentitySecret;
     use crate::kdf::KdfParams;
-    use crate::util::{b64_encode, random_array};
+    use crate::util::b64_encode;
     use crate::vault::{ITEM_KEY_VERSION, ShareContext};
 
     const PASSWORD: &str = "correct horse battery staple";
@@ -733,7 +745,7 @@ mod tests {
     #[test]
     fn rotate_master_key_changes_envelope_but_not_account_key() {
         let account = create_account(PASSWORD).unwrap();
-        let old_account_key = account.unlocked.account_key().clone();
+        let old_account_key = *account.unlocked.account_key();
 
         let new_kdf = KdfParams {
             salt: b64_encode(b"newsaltnewsalt12"),
@@ -859,8 +871,7 @@ mod tests {
         let carol = IdentitySecret::generate().unwrap();
 
         let account_key = crate::util::random_array::<32>().unwrap();
-        let (envelope, org_key) =
-            create_org_key(&account_key, &[alice.public().unwrap()]).unwrap();
+        let (envelope, org_key) = create_org_key(&account_key, &[alice.public().unwrap()]).unwrap();
 
         assert_eq!(envelope.members.len(), 1);
         assert_eq!(envelope.members[0].identity_public, alice.public().unwrap());
@@ -870,8 +881,7 @@ mod tests {
         assert_eq!(&org_key[..], &unwrapped[..]);
 
         // Add bob.
-        let with_bob =
-            add_org_member(&envelope, &account_key, &bob.public().unwrap()).unwrap();
+        let with_bob = add_org_member(&envelope, &account_key, &bob.public().unwrap()).unwrap();
         assert_eq!(with_bob.members.len(), 2);
 
         // Bob can unwrap.
@@ -891,23 +901,24 @@ mod tests {
         assert!(carol_wrap.is_none());
 
         // Remove bob.
-        let without_bob =
-            remove_org_member(&with_bob, &bob.public().unwrap()).unwrap();
+        let without_bob = remove_org_member(&with_bob, &bob.public().unwrap()).unwrap();
         assert_eq!(without_bob.members.len(), 1);
-        assert!(without_bob
-            .members
-            .iter()
-            .all(|m| m.identity_public != bob.public().unwrap()));
+        assert!(
+            without_bob
+                .members
+                .iter()
+                .all(|m| m.identity_public != bob.public().unwrap())
+        );
     }
 
     #[test]
     fn shared_item_round_trip() {
         let alice = IdentitySecret::generate().unwrap();
-        let bob = IdentitySecret::generate().unwrap();
 
         let account_key = crate::util::random_array::<32>().unwrap();
-        let (envelope, org_key) =
-            create_org_key(&account_key, &[alice.public().unwrap()]).unwrap();
+        let (envelope, org_key) = create_org_key(&account_key, &[alice.public().unwrap()]).unwrap();
+        assert!(!envelope.id.is_empty());
+        assert!(envelope.validate().is_ok());
 
         let ctx = ShareContext {
             org_key_id: "org-1",
@@ -929,12 +940,10 @@ mod tests {
         let bob = IdentitySecret::generate().unwrap();
 
         let account_key = crate::util::random_array::<32>().unwrap();
-        let (envelope, org_key) =
-            create_org_key(&account_key, &[alice.public().unwrap()]).unwrap();
+        let (envelope, org_key) = create_org_key(&account_key, &[alice.public().unwrap()]).unwrap();
 
         // Add bob as a member.
-        let with_bob =
-            add_org_member(&envelope, &account_key, &bob.public().unwrap()).unwrap();
+        let with_bob = add_org_member(&envelope, &account_key, &bob.public().unwrap()).unwrap();
 
         // Bob unwraps the org key from his wrap.
         let bob_wrap = with_bob

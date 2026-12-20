@@ -493,3 +493,101 @@ fn totp_codes_are_generated_locally() {
     assert!(!missing.status.success());
     assert!(stderr(&missing).contains("no item named"));
 }
+
+#[test]
+fn share_bundle_round_trip_between_two_cli_vaults() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let alice = dir.path().join("alice");
+    let bob = dir.path().join("bob");
+    init(&alice);
+    init(&bob);
+    let password = add_generated(&alice, "Bank", "alice@example.com", "bank.example");
+
+    let bob_identity = run(&bob, &["identity", "--public"], &format!("{MASTER}\n"));
+    assert!(
+        bob_identity.status.success(),
+        "identity failed: {}",
+        stderr(&bob_identity)
+    );
+    let bob_identity_file = dir.path().join("bob-identity.json");
+    std::fs::write(&bob_identity_file, stdout(&bob_identity)).unwrap();
+    let members_file = dir.path().join("members.txt");
+    std::fs::write(&members_file, bob_identity_file.to_str().unwrap()).unwrap();
+
+    let created = run(
+        &alice,
+        &["share", "create", members_file.to_str().unwrap()],
+        &format!("{MASTER}\n"),
+    );
+    assert!(
+        created.status.success(),
+        "create failed: {}",
+        stderr(&created)
+    );
+    let created_out = stdout(&created);
+    let org_id = created_out
+        .split_whitespace()
+        .find(|word| word.len() == 32 && word.chars().all(|c| c.is_ascii_hexdigit()))
+        .unwrap_or_else(|| panic!("no org id in {created_out}"));
+
+    let shared = run(
+        &alice,
+        &["share", "share-item", "Bank", "--org", org_id],
+        &format!("{MASTER}\n"),
+    );
+    assert!(shared.status.success(), "share failed: {}", stderr(&shared));
+    let shares = run(&alice, &["share", "list-shares"], &format!("{MASTER}\n"));
+    assert!(shares.status.success());
+    let shared_id = stdout(&shares)
+        .split_whitespace()
+        .next()
+        .unwrap_or_default()
+        .to_owned();
+    assert!(!shared_id.is_empty());
+
+    let bundle = dir.path().join("bank.share.json");
+    let exported = run(
+        &alice,
+        &[
+            "share",
+            "export-share",
+            &shared_id,
+            bundle.to_str().unwrap(),
+        ],
+        &format!("{MASTER}\n"),
+    );
+    assert!(
+        exported.status.success(),
+        "export failed: {}",
+        stderr(&exported)
+    );
+    let bundle_text = std::fs::read_to_string(&bundle).unwrap();
+    assert!(!bundle_text.contains("alice@example.com"));
+    assert!(!bundle_text.contains(&password));
+
+    let imported = run(
+        &bob,
+        &["share", "import-share", bundle.to_str().unwrap()],
+        &format!("{MASTER}\n"),
+    );
+    assert!(
+        imported.status.success(),
+        "import failed: {}",
+        stderr(&imported)
+    );
+
+    let decrypted = run(
+        &bob,
+        &["share", "decrypt-share", &shared_id],
+        &format!("{MASTER}\n"),
+    );
+    assert!(
+        decrypted.status.success(),
+        "decrypt failed: {}",
+        stderr(&decrypted)
+    );
+    let value: serde_json::Value = serde_json::from_str(&stdout(&decrypted)).unwrap();
+    assert_eq!(value["name"], "Bank");
+    assert_eq!(value["username"], "alice@example.com");
+    assert_eq!(value["password"], password);
+}

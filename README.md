@@ -2,7 +2,7 @@
 
 **A zero-knowledge password vault with hybrid post-quantum cryptography, built to be self-hosted or used as a managed service.**
 
-> **Status: pre-alpha.** The Rust core, local CLI, browser vault client, and Chromium MV3 browser extension work and are covered by tests, including optional server sync and joining an existing account on a fresh device. The cryptography has **not been independently audited**, conflict handling and key rotation are not complete, and the published clients/store listings are not available. Do not store real credentials in it.
+> **Status: pre-alpha.** The Rust core, local CLI, browser vault client, and Chromium MV3 browser extension work and are covered by tests, including optional server sync, joining an existing account on a fresh device, master-password/key rotation, and portable post-quantum item sharing. The cryptography has **not been independently audited**, conflict handling and hosted-service billing are not complete, and the published clients/store listings are not available. Do not store real credentials in it.
 
 Bearwarden is the product that came out of the planning material in `res/`. It is an AGPL-3.0 fork-in-spirit of [Vaultwarden](https://github.com/dani-garcia/vaultwarden): the same fast, zero-knowledge sync server, extended with a versioned hybrid-PQC vault format, first-class self-hosting, and a managed cloud for people who do not want to run a server.
 
@@ -26,15 +26,16 @@ We say that plainly instead of claiming “Kyber encrypts your vault.” The vau
 
 - `bearwarden-core`: Argon2id → master key → random account key → per-item AES-256-GCM keys, with context-bound AAD and zeroization.
 - Hybrid identity keys: X25519 + ML-KEM-768 (FIPS 203) and Ed25519 + ML-DSA-65 (FIPS 204), with dual signatures on the public bundle.
-- Hybrid key wrapping for sharing: an org/user key can be wrapped to another identity’s hybrid public key.
-- Versioned v2 envelopes that fit inside Vaultwarden’s existing opaque `ciphers.data` field.
-- A local CLI: `init`, `status`, `add`, `list`, `get`, `update`, `remove`, `generate`, `totp`, `identity`, `import`, `export`, plus server sync via `register`, `join`, `push`, `pull`, and `server`.
+- Hybrid key wrapping for sharing: an org key is wrapped to each member identity with X25519 + ML-KEM-768, and shared logins use per-share DEKs bound to the org key id and item id.
+- Portable encrypted share bundles (`bearwarden-share`) exported/imported from the web UI, CLI, and WASM. Members unwrap and decrypt with their own account identity; non-members fail closed.
+- Master password change (`rotate_master_key`) and account key rotation (`rotate_account_key`), both failing closed on a wrong password, with web, extension, CLI, and WASM entry points.
+- A local CLI: `init`, `status`, `add`, `list`, `get`, `update`, `remove`, `generate`, `totp`, `identity`, `import`, `export`, `change-password`, `rotate-key`, `share …`, plus server sync via `register`, `join`, `push`, `pull`, and `server`.
 - `bearwarden-api`: Bitwarden-compatible auth, opaque v2 cipher blobs stored in `ciphers.data`, and a blocking sync client for unmodified Vaultwarden. Verified end-to-end against a live Vaultwarden by `scripts/compat-vaultwarden.sh`.
-- A shared `bearwarden-vault` crate used by the CLI, the WASM bindings, and the web app: encrypted `vault.json`, login CRUD, health counts, and import/export for Bitwarden JSON/CSV, 1Password/LastPass/Chrome CSV, and Bearwarden exports.
+- A shared `bearwarden-vault` crate used by the CLI, the WASM bindings, and the web app: encrypted `vault.json`, login CRUD, health counts, and import/export for Bitwarden JSON/CSV, 1Password CSV/1PUX, LastPass CSV, Chrome CSV, KeePass CSV/XML, and Bearwarden exports.
 - TOTP (RFC 6238) with `otpauth://` parsing, SHA-1/SHA-256/SHA-512, 6–8 digits, and 30/60-second periods. Codes are computed on the client.
-- A browser client (`web/`) compiled from the same Rust core through WebAssembly: create/unlock, search, add/edit/delete, password and passphrase generator, live TOTP countdown, import/export, encrypted backup and restore, optional Vaultwarden sync (register, join on a fresh browser, push, pull missing), light/dark/system themes, and auto-lock.
-- A Chromium Manifest V3 popup extension (`extension/`) on the same Rust/WASM core: offline local vault, site-aware autofill via on-demand activeTab injection, TOTP with live countdown, password/passphrase generator, encrypted backup export/restore, auto-lock, light/dark themes, and least-privilege permissions (no host permissions, no network requests).
-- **88 Rust tests** (36 core, 26 vault, 15 end-to-end CLI, 11 API), with a live Vaultwarden sync test and a doctest, plus 16 Node WASM smoke checks, a 10-stage browser-sync client test, and 8 offline extension checks. The web build is typechecked and passes Lighthouse 100/100/100 (accessibility, best practices, SEO).
+- A browser client (`web/`) compiled from the same Rust core through WebAssembly: create/unlock, search, add/edit/delete, password and passphrase generator, live TOTP countdown, import/export, encrypted backup and restore, optional Vaultwarden sync (register, join on a fresh browser, push, pull missing), change master password, sharing/teams (org keys, member wraps, share/unshare, decrypt, bundle export/import), light/dark/system themes, and auto-lock.
+- A Chromium Manifest V3 popup extension (`extension/`) on the same Rust/WASM core: offline local vault, site-aware autofill via on-demand activeTab injection, TOTP with live countdown, password/passphrase generator, encrypted backup export/restore, change master password, auto-lock, light/dark themes, and least-privilege permissions (no host permissions, no network requests).
+- **111 Rust tests** (42 core, 40 vault, 16 end-to-end CLI, 11 API, 1 API integration) plus a doctest, with a live Vaultwarden sync test, plus 18 Node WASM smoke checks, a 10-stage browser-sync client test, and 8 offline extension checks. The web build is typechecked and passes Lighthouse 100/100/100 (accessibility, best practices, SEO).
 
 ## Quickstart (web client)
 
@@ -48,7 +49,7 @@ npm run dev          # http://localhost:5173
 
 `npm run build` typechecks the app and writes a static bundle to `web/dist/`. The bundle loads `bearwarden_wasm_bg.wasm` from the same origin. By default it is a local vault: nothing is sent to a server. You can optionally connect a new account to an unmodified Vaultwarden server from Settings → Server sync, or join an existing account on a fresh browser from Welcome → Join a server; requests then go only to the server URL you enter. The encrypted vault is stored in IndexedDB (localStorage fallback), and the master password and keys live only in memory until you lock.
 
-See [`docs/web-client.md`](docs/web-client.md) for the storage model, keyboard shortcuts, and import/export details.
+See [`docs/web-client.md`](docs/web-client.md) for the storage model, keyboard shortcuts, and import/export details, and [`docs/sharing.md`](docs/sharing.md) for org keys and portable share bundles.
 
 ## Quickstart (browser extension)
 

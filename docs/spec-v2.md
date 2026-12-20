@@ -229,13 +229,38 @@ Recipient performs the mirror operation. Both the classical and PQ shared secret
 
 ### 7.1 Organization keys
 
-An organization key is 32 random bytes. It is wrapped once per member with the hybrid KEM and a context AAD:
+An organization key is 32 random bytes with a random 128-bit hex `id`.
 
-```
-AAD("bearwarden/v2/org-key", [org_id, member_id, key_version, role])
+```json
+{
+  "id": "<32 hex chars>",
+  "v": 1,
+  "org_key_wrapped": { "v": 2, "wrap": { … } },
+  "members": [
+    {
+      "identity_public": { "v": 2, "x25519": "…", "ml_kem": "…", "ed25519": "…", "ml_dsa": "…" },
+      "wrapped_org_key": { "v": 2, "ephemeral_x25519": "…", "ml_kem_ciphertext": "…", "payload": { … } }
+    }
+  ]
+}
 ```
 
-On member removal, the org key MUST be rotated and re-wrapped for remaining members. Stale wrapped keys are deleted.
+- `org_key_wrapped` wraps the org key under the creator's account key so the
+  creator can recover it locally.
+- Each member wrap uses the hybrid KEM (§7) with AAD
+  `bearwarden/v2/org-key-share`.
+- A shared login generates a fresh 256-bit DEK, wraps it under the org key with
+  AAD bound to `org_key_id` and the item's local id, and re-encrypts the login
+  payload. Moving a share to another org key or item fails authentication.
+- On member removal, the org key MUST be rotated and re-wrapped for remaining
+  members. Stale wrapped keys are deleted. The current build removes the member
+  wrap; org-key rotation is a pending follow-up.
+
+A portable share bundle (`format: "bearwarden-share"`, `v: 1`) contains one
+`OrgKeyEnvelope` and one or more `SharedItem` entries. It has no plaintext and
+is safe to send over any channel; only identities listed in `members` can
+unwrap the org key and decrypt the items. Importing validates format, version,
+org-key binding, and duplicate ids before merging.
 
 ---
 

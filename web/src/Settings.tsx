@@ -4,14 +4,17 @@
 import { useState, type ChangeEvent } from "react";
 import { Dialog, Spinner, type ToastTone } from "./components";
 import { SyncPanel } from "./SyncPanel";
+import { SharingPanel } from "./SharingPanel";
 import type { PullReport, SyncState } from "./sync";
 import { Icon } from "./icons";
 import { cx, downloadFile, todayStamp } from "./lib";
 import type { Theme } from "./storage";
 import { coreVersion } from "./wasm";
-import type { ExportFormat, ImportReport, VaultMeta } from "./wasm";
+import type { ExportFormat, ImportReport, Session, VaultMeta } from "./wasm";
 
 interface SettingsProps {
+	session: Session | null;
+	onVaultChanged: (active: Session) => Promise<void>;
 	meta: VaultMeta | null;
 	theme: Theme;
 	onTheme: (theme: Theme) => void;
@@ -19,7 +22,7 @@ interface SettingsProps {
 	onReset: () => Promise<void>;
 	onExport: (format: ExportFormat) => Promise<string>;
 	onExportVault: () => Promise<string>;
-	onImport: (text: string, format: string, skipExisting: boolean) => Promise<ImportReport>;
+	onImport: (data: string | Uint8Array, format: string, skipExisting: boolean) => Promise<ImportReport>;
 	sync: SyncState | null;
 	onSyncRegister: (server: string, email: string, password: string) => Promise<string>;
 	onSyncPush: (password: string) => Promise<{ created: number; updated: number }>;
@@ -32,6 +35,8 @@ interface SettingsProps {
 
 export function Settings(props: SettingsProps) {
 	const {
+		session,
+		onVaultChanged,
 		meta,
 		theme,
 		onTheme,
@@ -53,7 +58,7 @@ export function Settings(props: SettingsProps) {
 	const [backingUp, setBackingUp] = useState(false);
 	const [exportConfirm, setExportConfirm] = useState("");
 	const [exporting, setExporting] = useState(false);
-	const [importFile, setImportFile] = useState<{ name: string; text: string } | null>(null);
+	const [importFile, setImportFile] = useState<{ name: string; text: string; bytes: Uint8Array } | null>(null);
 	const [importFormat, setImportFormat] = useState("auto");
 	const [skipExisting, setSkipExisting] = useState(true);
 	const [importing, setImporting] = useState(false);
@@ -77,7 +82,8 @@ export function Settings(props: SettingsProps) {
 			return;
 		}
 		try {
-			setImportFile({ name: file.name, text: await file.text() });
+			const bytes = new Uint8Array(await file.arrayBuffer());
+			setImportFile({ name: file.name, bytes, text: new TextDecoder().decode(bytes) });
 		} catch {
 			setError("Could not read that file.");
 		}
@@ -122,14 +128,27 @@ export function Settings(props: SettingsProps) {
 		try {
 			let format = importFormat;
 			if (format === "auto") {
-				const text = importFile.text.trimStart();
-				if (text.startsWith("{") || text.startsWith("[")) {
-					format = text.includes("bearwarden-export") ? "bearwarden" : "bitwarden";
+				const bytes = importFile.bytes;
+				let index = 0;
+				while (index < bytes.length && bytes[index] <= 0x20) index += 1;
+				if (bytes[index] === 0x50 && bytes[index + 1] === 0x4b && bytes[index + 2] === 0x03 && bytes[index + 3] === 0x04) {
+					format = "1pux";
+				} else if (bytes[index] === 0x3c) {
+					format = "keepass-xml";
 				} else {
-					format = "csv";
+					const text = importFile.text.trimStart();
+					if (text.startsWith("{") || text.startsWith("[")) {
+						format = text.includes("bearwarden-export") ? "bearwarden" : "bitwarden";
+					} else {
+						format = "csv";
+					}
 				}
 			}
-			const report = await onImport(importFile.text, format, skipExisting);
+			const report = await onImport(
+				format === "1pux" ? importFile.bytes : importFile.text,
+				format,
+				skipExisting,
+			);
 			setImportReport(report);
 			setImportFile(null);
 			notify(`Imported ${report.added} item${report.added === 1 ? "" : "s"}`, "ok");
@@ -257,15 +276,25 @@ export function Settings(props: SettingsProps) {
 				</section>
 
 				<section className="settings-section">
+					<h3>Sharing &amp; teams</h3>
+					{session ? (
+						<SharingPanel session={session} persist={onVaultChanged} notify={notify} />
+					) : (
+						<p className="settings-lead">Unlock a vault to manage sharing.</p>
+					)}
+				</section>
+
+				<section className="settings-section">
 					<h3>Import</h3>
 					<p className="settings-lead">
-						Bitwarden JSON and CSV, 1Password CSV, LastPass CSV, and Bearwarden exports.
-						Encrypted Bitwarden exports must be decrypted in Bitwarden first.
+						Bitwarden JSON/CSV, 1Password CSV/1PUX, LastPass CSV, Chrome CSV, KeePass CSV/XML,
+						and Bearwarden exports. Encrypted Bitwarden exports must be decrypted in Bitwarden
+						first. Everything is parsed locally.
 					</p>
 					<div className="settings-row">
 						<input
 							type="file"
-							accept=".json,.csv,application/json,text/csv"
+							accept=".json,.csv,.xml,.1pux,application/json,text/csv,application/xml"
 							onChange={(event) => void readFile(event)}
 							aria-label="Import file"
 						/>
@@ -276,7 +305,9 @@ export function Settings(props: SettingsProps) {
 						>
 							<option value="auto">Detect automatically</option>
 							<option value="bitwarden">Bitwarden JSON</option>
-							<option value="csv">CSV (1Password, LastPass, Chrome)</option>
+							<option value="csv">CSV (1Password, LastPass, Chrome, KeePass)</option>
+							<option value="keepass-xml">KeePass 2 XML</option>
+							<option value="1pux">1Password 1PUX</option>
 							<option value="bearwarden">Bearwarden export</option>
 						</select>
 					</div>
