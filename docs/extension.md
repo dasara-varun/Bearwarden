@@ -2,8 +2,10 @@
 
 `extension/` is Bearwarden's Chromium Manifest V3 popup extension. It reuses
 the shared Rust core through the same typed WASM wrapper as the web client and
-adds site-aware autofill. The extension is an **offline local vault**: it never
-makes network requests and requests no host permissions.
+adds site-aware autofill. By default the extension is an **offline local
+vault** with no host permissions. Server sync is optional: when the user
+connects a server, Chrome is asked for permission to contact only that one
+origin, and only opaque encrypted blobs are uploaded.
 
 > Status: pre-alpha. The extension builds, is covered by offline checks, and is
 > loaded unpacked from `extension/dist`. It has not been published to the Chrome
@@ -40,8 +42,8 @@ Rebuild and press the reload icon on the extension card after code changes.
 
 ## What it does
 
-- **Onboarding**: create a local vault with a master password, or open an
-  encrypted Bearwarden backup (`vault.json`) exported from the web or CLI app.
+- **Onboarding**: create a local vault, open an encrypted Bearwarden backup
+  (`vault.json`), or join an existing Bearwarden server account.
 - **Unlock**: Argon2id runs locally in WASM. A wrong password fails before
   anything is read or written.
 - **Vault**: search, add, edit, and delete logins with name, username,
@@ -57,9 +59,10 @@ Rebuild and press the reload icon on the extension card after code changes.
 - **Generator**: password (12–64 chars, all character classes, ambiguous
   characters excluded) and passphrase (10–20 words from the 256-word list),
   with an entropy estimate.
-- **Settings**: auto-lock (1/5/15/30 minutes), lock now, export an encrypted
-  backup, restore a backup after unlocking it, and erase the local vault after
-  typing `DELETE`.
+- **Settings**: auto-lock (1/5/15/30 minutes), lock now, change master
+  password, optional server sync (register or join a Vaultwarden account, push
+  changes, pull missing, disconnect), export an encrypted backup, restore a
+  backup after unlocking it, and erase the local vault after typing `DELETE`.
 - **Themes**: follows the OS light/dark preference using the shared design
   tokens.
 
@@ -101,15 +104,22 @@ popup ── chrome.scripting.executeScript(active tab) ──► content.js
 
 | Manifest entry | Why it is needed |
 |---|---|
-| `storage`, `unlimitedStorage` | Persist the encrypted vault and auto-lock preference; no size cap for large vaults. |
+| `storage`, `unlimitedStorage` | Persist the encrypted vault, sync link, and auto-lock preference; no size cap for large vaults. |
 | `activeTab` | Read the active tab's URL and act on that tab only after the user opens the toolbar popup. |
 | `scripting` | Inject `content.js` into the active tab on demand. |
+| `optional_host_permissions` (`https://*/*`, `http://localhost/*`, `http://127.0.0.1/*`) | Optional server sync only. Nothing is granted at install; when the user connects a server, the extension calls `chrome.permissions.request` for that single origin (`https://host/*`). Disconnecting or erasing the vault calls `chrome.permissions.remove` for it. |
 
-There are **no** `host_permissions`, **no** declared `content_scripts`, **no**
-web-accessible resources, and no background service worker. The extension has
-no network code, no analytics, no remote fonts, and no third-party scripts.
-`content.js` is injected only into the current tab when the popup opens and is
-guarded so it registers its listener once per page.
+There are **no** install-time `host_permissions`, **no** declared
+`content_scripts`, **no** web-accessible resources, and no background service
+worker. The extension ships no analytics, no remote fonts, and no third-party
+scripts. It makes **no network requests** until the user explicitly connects a
+server in Settings → Server sync or Onboarding → Join account; those requests go
+only to the server URL entered, using the same client as the web app
+(`web/src/sync.ts`). The sync record in `chrome.storage.local`
+(`bearwarden.sync`) contains only the server URL, email, and local-id to
+server-cipher-id mapping; bearer tokens stay in memory. `content.js` is
+injected only into the current tab when the popup opens and is guarded so it
+registers its listener once per page.
 
 The extension page CSP is:
 
@@ -151,11 +161,12 @@ The extension never auto-submits a form.
 
 ## Tests
 
-- `node scripts/test-extension.mjs` (8 checks, offline) validates the built
-  manifest and CSP, least-privilege permission list, PNG icons, local-only
-  popup asset wiring and WASM presence, content-script static safety, URL
-  matching rules (including shared-suffix and parent-domain rejection), and
-  both storage wrappers (chrome.storage fallback and `localStorage`).
+- `node scripts/test-extension.mjs` (9 checks, offline) validates the built
+  manifest and CSP, least-privilege permission list (including the optional
+  single-origin server permission), PNG icons, local-only popup asset wiring and
+  WASM presence, content-script static safety, URL matching rules (including
+  shared-suffix and parent-domain rejection), the storage wrapper with sync
+  state, and the per-origin permission helper.
 - `./scripts/dev-check.sh` and the CI `web` job build the extension and run the
   same checks when `extension/node_modules` is present.
 
@@ -179,13 +190,19 @@ desktop Chromium browser should cover:
    the vault locks.
 9. Reload an HTTP page whose content script was already injected and confirm
    autofill still works once (guard prevents duplicate listeners).
+10. Settings → Server sync: connect to a local Vaultwarden server, confirm the
+    Chrome permission prompt names only that origin, push a change, pull from a
+    second client, then disconnect and confirm the local vault remains and the
+    origin permission is removed (`chrome://extensions` → site access).
 
 ## Limitations (current)
 
-- **No server sync or account join in the extension yet.** The extension is an
-  offline local vault; use the web or CLI client for Vaultwarden sync and move
-  data with an encrypted backup. The popup makes no network requests.
-- **No passkeys, save-on-submit prompt, or native messaging.**
+- **No passkeys, save-on-submit prompt, importers, or native messaging in the
+  extension yet.** Import and sharing stay in the web/CLI clients; the extension
+  can join/sync a server account or open an encrypted backup.
+- **Sync is one-way push/pull** without delete propagation or conflict merging,
+  same as the web client. Joining from Settings replaces the local vault with
+  the server account.
 - **No Firefox package tested yet**; the manifest targets Chromium MV3 120+.
   `chrome.*` callbacks are used for tab messaging, but the build and checks are
   Chromium-focused.

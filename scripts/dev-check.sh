@@ -40,6 +40,12 @@ if command -v node >/dev/null 2>&1 && command -v wasm-bindgen >/dev/null 2>&1; t
 	else
 		printf '    extension build skipped (run npm install in extension/ first)\n'
 	fi
+	if node -e 'const {DatabaseSync}=require("node:sqlite"); new DatabaseSync(":memory:").close()' >/dev/null 2>&1; then
+		printf '==> control-plane tests\n'
+		(cd services/control-plane && npm test >/dev/null)
+	else
+		printf '    control-plane tests skipped (node:sqlite requires Node 22.5+)\n'
+	fi
 else
 	printf '==> wasm/web checks skipped (node or wasm-bindgen missing)\n'
 fi

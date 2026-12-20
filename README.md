@@ -34,8 +34,10 @@ We say that plainly instead of claiming “Kyber encrypts your vault.” The vau
 - A shared `bearwarden-vault` crate used by the CLI, the WASM bindings, and the web app: encrypted `vault.json`, login CRUD, health counts, and import/export for Bitwarden JSON/CSV, 1Password CSV/1PUX, LastPass CSV, Chrome CSV, KeePass CSV/XML, and Bearwarden exports.
 - TOTP (RFC 6238) with `otpauth://` parsing, SHA-1/SHA-256/SHA-512, 6–8 digits, and 30/60-second periods. Codes are computed on the client.
 - A browser client (`web/`) compiled from the same Rust core through WebAssembly: create/unlock, search, add/edit/delete, password and passphrase generator, live TOTP countdown, import/export, encrypted backup and restore, optional Vaultwarden sync (register, join on a fresh browser, push, pull missing), change master password, sharing/teams (org keys, member wraps, share/unshare, decrypt, bundle export/import), light/dark/system themes, and auto-lock.
-- A Chromium Manifest V3 popup extension (`extension/`) on the same Rust/WASM core: offline local vault, site-aware autofill via on-demand activeTab injection, TOTP with live countdown, password/passphrase generator, encrypted backup export/restore, change master password, auto-lock, light/dark themes, and least-privilege permissions (no host permissions, no network requests).
-- **111 Rust tests** (42 core, 40 vault, 16 end-to-end CLI, 11 API, 1 API integration) plus a doctest, with a live Vaultwarden sync test, plus 18 Node WASM smoke checks, a 10-stage browser-sync client test, and 8 offline extension checks. The web build is typechecked and passes Lighthouse 100/100/100 (accessibility, best practices, SEO).
+- A Chromium Manifest V3 popup extension (`extension/`) on the same Rust/WASM core: local vault, site-aware autofill via on-demand activeTab injection, TOTP with live countdown, password/passphrase generator, encrypted backup export/restore, change master password, optional server sync/join with a per-origin optional host permission, erasing the local vault with sync state, auto-lock, light/dark themes, and least-privilege install permissions (no install-time host permissions, no network requests until a server is connected).
+- A hosted control plane (`services/control-plane/`, AGPL-3.0, zero npm dependencies): tenant signup, Free/Pro/Family/Team/Enterprise plan catalog and entitlements, storage add-ons and quota accounting, local/S3 storage configuration, hashed API keys with rotation, signed and idempotent Stripe webhooks + Checkout sessions (plus mock billing for local development), suspend/delete admin operations, GDPR/CCPA export and erasure receipts, audit log, Prometheus metrics, and hardened Docker/Compose/systemd assets. See [`docs/control-plane.md`](docs/control-plane.md).
+- Hosted operations and compliance docs: [`docs/operations.md`](docs/operations.md) (backups/restic, restores, log rotation, fail2ban/edge rate limits, migrations, API-key rotation, monitoring, incident response), [`docs/gdpr.md`](docs/gdpr.md), [`docs/sso.md`](docs/sso.md) (OIDC/SAML design and gaps), [`docs/version-history.md`](docs/version-history.md) (design), and draft legal documents in [`docs/legal/`](docs/legal/).
+- **111 Rust tests** (42 core, 40 vault, 16 end-to-end CLI, 11 API, 1 API integration) plus a doctest, a live Vaultwarden sync test, 18 Node WASM smoke checks, a 10-stage browser-sync client test, 9 offline extension checks, and 11 control-plane tests against a real HTTP server. The web build is typechecked and passes Lighthouse 100/100/100 (accessibility, best practices, SEO).
 
 ## Quickstart (web client)
 
@@ -63,11 +65,14 @@ node ../scripts/test-extension.mjs
 ```
 
 Open `chrome://extensions`, enable Developer mode, choose **Load unpacked**, and
-select `extension/dist`. The extension is an offline vault today: create a vault
-or open an encrypted backup, add logins, and click **Autofill** on a site whose
-host matches the saved login. See [`docs/extension.md`](docs/extension.md) for
-the permission model, autofill matching rules, manual test checklist, and
-current limits (no extension sync/passkeys yet).
+select `extension/dist`. By default it is an offline local vault: create a
+vault or open an encrypted backup, add logins, and click **Autofill** on a site
+whose host matches the saved login. Settings → Server sync can optionally
+connect to a server (Chrome asks for permission for that origin only) or join
+an existing account from Onboarding. See
+[`docs/extension.md`](docs/extension.md) for the permission model, autofill
+matching rules, manual test checklist, and current limits (no passkeys or
+extension importers yet).
 
 ## Self-host the server
 
@@ -133,8 +138,9 @@ bearwarden/
 ├── web/                   # React + Vite browser client (AGPL-3.0)
 ├── extension/             # Chromium MV3 popup extension on shared WASM (AGPL-3.0)
 ├── server/                # pinned Vaultwarden upstream and patch queue
-├── docs/                  # v2 spec, threat model, web client, extension, sync, ADRs
-├── deploy/                # Installer, hardened Compose stack, Helm chart, backups, Caddy hybrid TLS
+├── services/              # hosted control plane (tenants, plans, Stripe, quotas)
+├── docs/                  # v2 spec, threat model, web client, extension, sync, sharing, control plane, ops, legal drafts, ADRs
+├── deploy/                # Installer, hardened Compose stack, control plane Compose/systemd, Helm chart, backups, logrotate, Caddy hybrid TLS
 ├── design/                # design tokens and UI assets
 ├── scripts/               # dev gate, WASM build, server build, compatibility test
 └── .github/workflows/     # CI

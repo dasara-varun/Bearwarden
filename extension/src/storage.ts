@@ -7,6 +7,7 @@
 
 const VAULT_KEY = "bearwarden.vault";
 const SESSION_LIMIT_KEY = "bearwarden.autoLockMinutes";
+const SYNC_KEY = "bearwarden.sync";
 
 export const DEFAULT_AUTO_LOCK_MINUTES = 5;
 export const AUTO_LOCK_OPTIONS = [1, 5, 15, 30] as const;
@@ -62,6 +63,43 @@ export async function saveVault(json: string): Promise<void> {
 
 export async function deleteVault(): Promise<void> {
 	await removeValue(VAULT_KEY);
+	await removeValue(SYNC_KEY);
+}
+
+/**
+ * Optional server link: server URL, account email, and local-item to
+ * server-cipher id mapping. Contains no secrets; tokens stay in memory.
+ */
+export interface ExtensionSyncState {
+	server: string;
+	email: string;
+	items: Record<string, string>;
+}
+
+export async function loadSyncState(): Promise<ExtensionSyncState | null> {
+	const raw = await getValue(SYNC_KEY);
+	if (!raw) return null;
+	try {
+		const value = JSON.parse(raw) as Partial<ExtensionSyncState>;
+		if (typeof value.server !== "string" || typeof value.email !== "string") return null;
+		const items: Record<string, string> = {};
+		if (value.items && typeof value.items === "object") {
+			for (const [localId, serverId] of Object.entries(value.items)) {
+				if (typeof serverId === "string") items[localId] = serverId;
+			}
+		}
+		return { server: value.server, email: value.email, items };
+	} catch {
+		return null;
+	}
+}
+
+export async function saveSyncState(state: ExtensionSyncState): Promise<void> {
+	await setValue(SYNC_KEY, JSON.stringify(state));
+}
+
+export async function deleteSyncState(): Promise<void> {
+	await removeValue(SYNC_KEY);
 }
 
 export async function loadAutoLockMinutes(): Promise<number> {

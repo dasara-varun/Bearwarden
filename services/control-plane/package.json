@@ -1,0 +1,15 @@
+{
+	"name": "bearwarden-control-plane",
+	"private": true,
+	"version": "0.1.0",
+	"license": "AGPL-3.0-only",
+	"type": "module",
+	"description": "Hosted Bearwarden control plane: tenants, plans, entitlements, quotas, API keys, audit, and Stripe webhooks",
+	"engines": {
+		"node": ">=22.5"
+	},
+	"scripts": {
+		"start": "node src/server.mjs",
+		"test": "node --test test/"
+	}
+}

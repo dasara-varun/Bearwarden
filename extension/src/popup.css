@@ -1786,3 +1786,79 @@ a:focus-visible {
 		transition-duration: 0.001ms !important;
 	}
 }
+
+/* ---------- server sync ---------- */
+
+.sync-card {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	padding: 12px;
+}
+
+.sync-status {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex-wrap: wrap;
+	font-size: 0.74rem;
+	line-height: 1.45;
+	color: var(--text-2);
+}
+
+.sync-status strong {
+	color: var(--text-1);
+	overflow-wrap: anywhere;
+}
+
+.sync-form {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.sync-form input {
+	width: 100%;
+}
+
+.sync-label {
+	font-size: 0.72rem;
+	font-weight: 650;
+	color: var(--text-2);
+}
+
+.sync-actions {
+	display: flex;
+	gap: 8px;
+	flex-wrap: wrap;
+}
+
+.sync-actions .btn {
+	flex: 1;
+	justify-content: center;
+}
+
+.sync-ok {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	font-size: 0.74rem;
+	color: var(--ok, #1a7f37);
+}
+
+.sync-disconnect {
+	align-self: flex-start;
+}
+
+.sync-mode {
+	margin-bottom: 2px;
+}
+
+.sync-mode .segmented-item {
+	font-size: 0.7rem;
+	padding: 6px 4px;
+}
+
+.sync-note {
+	margin: 0;
+}

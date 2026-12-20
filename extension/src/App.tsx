@@ -13,11 +13,14 @@ import {
 	todayStamp,
 } from "@web/lib";
 import {
+	authHash,
 	changePassword,
 	createVault,
 	initCore,
+	registrationKeys,
 	totpState,
 	unlockVault,
+	vaultFromAccountKey,
 	vaultMeta,
 	type LoginDetail,
 	type LoginSummary,
@@ -25,18 +28,39 @@ import {
 	type TotpState,
 	type VaultMeta,
 } from "@web/wasm";
+import {
+	createCipher,
+	login as serverLogin,
+	normalizeEmail,
+	normalizeServer,
+	prelogin,
+	registerAccount,
+	SyncError,
+	syncVault,
+	updateCipher,
+	type PullReport,
+	type SyncState,
+} from "@web/sync";
 import { GeneratorPanel, type Notify } from "./GeneratorPanel";
 import { ItemForm, type LoginFields } from "./ItemForm";
 import { hostFromUrl, pageHostMatches } from "./match";
+import {
+	ensureServerPermission,
+	releaseServerPermission,
+} from "./permissions";
 import { RestoreBackup } from "./RestoreBackup";
 import {
 	AUTO_LOCK_OPTIONS,
+	deleteSyncState,
 	deleteVault,
 	loadAutoLockMinutes,
+	loadSyncState,
 	loadVault,
 	saveAutoLockMinutes,
+	saveSyncState,
 	saveVault,
 } from "./storage";
+import { SyncCard } from "./SyncCard";
 import {
 	extensionVersion,
 	fillActiveTab,
@@ -91,6 +115,7 @@ export default function App() {
 	const [meta, setMeta] = useState<VaultMeta | null>(null);
 	const [session, setSessionState] = useState<Session | null>(null);
 	const sessionRef = useRef<Session | null>(null);
+	const [syncState, setSyncState] = useState<SyncState | null>(null);
 	const [autoLockMinutes, setAutoLockMinutes] = useState(5);
 	const [tab, setTab] = useState<Tab>("vault");
 	const [revision, setRevision] = useState(0);
@@ -136,10 +161,14 @@ export default function App() {
 		(async () => {
 			try {
 				await initCore();
-				const minutes = await loadAutoLockMinutes();
-				const existing = await loadVault();
+				const [minutes, storedSync, existing] = await Promise.all([
+					loadAutoLockMinutes(),
+					loadSyncState(),
+					loadVault(),
+				]);
 				if (cancelled) return;
 				setAutoLockMinutes(minutes);
+				setSyncState(storedSync);
 				if (existing) {
 					try {
 						const parsed = vaultMeta(existing);
@@ -326,6 +355,8 @@ export default function App() {
 		sessionRef.current = null;
 		setSessionState(null);
 		current?.free();
+		if (syncState) await releaseServerPermission(syncState.server);
+		setSyncState(null);
 		setStoreJson(null);
 		setMeta(null);
 		setSelectedId(null);
@@ -360,6 +391,191 @@ export default function App() {
 		setSessionState(next);
 		previous?.free();
 		setRevision((current) => current + 1);
+	}
+
+	const handleJoin = useCallback(
+		async (
+			server: string,
+			email: string,
+			password: string,
+			replaceLocal: boolean,
+		): Promise<string> => {
+			if (!replaceLocal && sessionRef.current) {
+				throw new Error("Joining an account replaces the local vault.");
+			}
+			const base = normalizeServer(server);
+			const normalized = normalizeEmail(email);
+			if (!normalized.includes("@") || normalized.length < 5) {
+				throw new Error("Enter a valid email address");
+			}
+			if (!(await ensureServerPermission(base))) {
+				throw new Error(
+					"Chrome did not grant permission to contact this server. Allow the permission prompt and try again.",
+				);
+			}
+			const token = await serverLogin(base, normalized, password, authHash);
+			const remote = await syncVault(base, token);
+			if (!remote.profile.key) {
+				throw new Error(
+					"This server account does not contain a Bearwarden v2 account key. Classic Bitwarden accounts cannot be opened.",
+				);
+			}
+			const joinedJson = vaultFromAccountKey(remote.profile.key, remote.profile.id);
+			const joined = unlockVault(joinedJson, password);
+			let report: PullReport;
+			let finalJson: string;
+			try {
+				report = JSON.parse(joined.pullCiphers(JSON.stringify(remote.ciphers))) as PullReport;
+				finalJson = joined.storeJson();
+				await saveVault(finalJson);
+			} catch (cause) {
+				joined.free();
+				throw cause;
+			}
+			const next: SyncState = { server: base, email: normalized, items: {} };
+			for (const mapping of report.items) next.items[mapping.id] = mapping.serverId;
+			try {
+				await saveSyncState(next);
+			} catch (cause) {
+				joined.free();
+				throw cause;
+			}
+			const previous = sessionRef.current;
+			setSession(joined);
+			previous?.free();
+			setStoreJson(finalJson);
+			setMeta(vaultMeta(finalJson));
+			setSyncState(next);
+			setSelectedId(null);
+			setEditor(null);
+			setSearch("");
+			setConfirmingDelete(false);
+			setTab("vault");
+			setPhase("unlocked");
+			setBootError(null);
+			setRevision((current) => current + 1);
+			const skipped = report.failed.length
+				? ` · ${report.failed.length} unreadable item${report.failed.length === 1 ? "" : "s"} skipped`
+				: "";
+			return `Joined ${normalized} · pulled ${report.added} item${report.added === 1 ? "" : "s"}${skipped}`;
+		},
+		[setSession],
+	);
+
+	async function handleSyncRegister(server: string, email: string, password: string) {
+		if (!session) throw new Error("Vault is locked");
+		const base = normalizeServer(server);
+		const normalized = normalizeEmail(email);
+		if (!normalized.includes("@") || normalized.length < 5) {
+			throw new Error("Enter a valid email address");
+		}
+		if (!(await ensureServerPermission(base))) {
+			throw new Error(
+				"Chrome did not grant permission to contact this server. Allow the permission prompt and try again.",
+			);
+		}
+		const keys = registrationKeys(session.storeJson());
+		await prelogin(base, normalized);
+		await registerAccount(base, normalized, "Bearwarden user", password, keys, authHash);
+		const token = await serverLogin(base, normalized, password, authHash);
+		const remote = await syncVault(base, token);
+		session.rebindOwner(remote.profile.id);
+		await persistMutation(session);
+		const next: SyncState = { server: base, email: normalized, items: {} };
+		setSyncState(next);
+		await saveSyncState(next);
+		const local = JSON.parse(session.list()) as LoginSummary[];
+		let uploaded = 0;
+		try {
+			for (const item of local) {
+				const blob = session.blobForItem(item.id);
+				next.items[item.id] = await createCipher(base, token, blob);
+				uploaded += 1;
+				setSyncState({ ...next, items: { ...next.items } });
+				await saveSyncState(next);
+			}
+		} catch (cause) {
+			const reason = cause instanceof Error ? cause.message : "upload failed";
+			throw new Error(
+				`Account created and bound, but uploading stopped after ${uploaded} of ${local.length} item(s): ${reason}. Use Push changes to retry.`,
+			);
+		}
+		return `Connected to ${base} as ${normalized} · uploaded ${uploaded} item${
+			uploaded === 1 ? "" : "s"
+		}.`;
+	}
+
+	async function handleSyncPush(password: string) {
+		if (!session) throw new Error("Vault is locked");
+		if (!syncState) throw new Error("Not connected to a server");
+		if (!(await ensureServerPermission(syncState.server))) {
+			throw new Error("Permission to contact this server was not granted.");
+		}
+		const token = await serverLogin(syncState.server, syncState.email, password, authHash);
+		const remote = await syncVault(syncState.server, token);
+		if (session.ownerId() !== remote.profile.id) {
+			throw new Error(
+				"This local vault is bound to a different server account. Restore the matching encrypted backup first.",
+			);
+		}
+		const local = JSON.parse(session.list()) as LoginSummary[];
+		const next: SyncState = { ...syncState, items: { ...syncState.items } };
+		let created = 0;
+		let updated = 0;
+		try {
+			for (const item of local) {
+				const blob = session.blobForItem(item.id);
+				const serverId = next.items[item.id];
+				if (serverId) {
+					try {
+						await updateCipher(syncState.server, token, serverId, blob);
+					} catch (cause) {
+						if (cause instanceof SyncError && cause.status === 404) {
+							next.items[item.id] = await createCipher(syncState.server, token, blob);
+							created += 1;
+						} else {
+							throw cause;
+						}
+					}
+					if (serverId === next.items[item.id]) updated += 1;
+				} else {
+					next.items[item.id] = await createCipher(syncState.server, token, blob);
+					created += 1;
+				}
+			}
+		} finally {
+			setSyncState({ ...next, items: { ...next.items } });
+			await saveSyncState(next);
+		}
+		return { created, updated };
+	}
+
+	async function handleSyncPull(password: string): Promise<PullReport> {
+		if (!session) throw new Error("Vault is locked");
+		if (!syncState) throw new Error("Not connected to a server");
+		if (!(await ensureServerPermission(syncState.server))) {
+			throw new Error("Permission to contact this server was not granted.");
+		}
+		const token = await serverLogin(syncState.server, syncState.email, password, authHash);
+		const remote = await syncVault(syncState.server, token);
+		if (session.ownerId() !== remote.profile.id) {
+			throw new Error(
+				"This local vault is bound to a different server account. Restore the matching encrypted backup first.",
+			);
+		}
+		const report = JSON.parse(session.pullCiphers(JSON.stringify(remote.ciphers))) as PullReport;
+		if (report.added > 0) await persistMutation(session);
+		const next: SyncState = { ...syncState, items: { ...syncState.items } };
+		for (const mapping of report.items) next.items[mapping.id] = mapping.serverId;
+		setSyncState(next);
+		await saveSyncState(next);
+		return report;
+	}
+
+	async function handleSyncDisconnect() {
+		if (syncState) await releaseServerPermission(syncState.server);
+		await deleteSyncState();
+		setSyncState(null);
 	}
 
 	async function handleAutoLockChange(minutes: number) {
@@ -538,6 +754,7 @@ export default function App() {
 			<Onboarding
 				onCreate={handleCreate}
 				onRestore={handleRestoreBackup}
+				onJoin={(server, email, password) => handleJoin(server, email, password, true)}
 				bootError={bootError}
 			/>
 		);
@@ -637,11 +854,19 @@ export default function App() {
 							meta={meta}
 							storeJson={storeJson}
 							autoLockMinutes={autoLockMinutes}
+							sync={syncState}
 							onAutoLockChange={(minutes) => void handleAutoLockChange(minutes)}
 							onLock={lock}
 							onRestore={handleRestoreBackup}
 							onDeleteVault={handleDeleteVault}
 							onChangePassword={handleChangePassword}
+							onSyncRegister={handleSyncRegister}
+							onSyncJoin={(server, email, password, replace) =>
+								handleJoin(server, email, password, replace)
+							}
+							onSyncPush={handleSyncPush}
+							onSyncPull={handleSyncPull}
+							onSyncDisconnect={handleSyncDisconnect}
 							notify={notify}
 						/>
 					)}
@@ -681,17 +906,37 @@ export default function App() {
 function Onboarding({
 	onCreate,
 	onRestore,
+	onJoin,
 	bootError,
 }: {
 	onCreate: (password: string) => Promise<void>;
 	onRestore: (json: string, password: string, fileName: string) => Promise<void>;
+	onJoin: (server: string, email: string, password: string) => Promise<string>;
 	bootError: string | null;
 }) {
-	const [mode, setMode] = useState<"create" | "restore">("create");
+	const [mode, setMode] = useState<"create" | "restore" | "join">("create");
 	const [password, setPassword] = useState("");
 	const [confirm, setConfirm] = useState("");
+	const [joinServer, setJoinServer] = useState("");
+	const [joinEmail, setJoinEmail] = useState("");
+	const [joinPassword, setJoinPassword] = useState("");
 	const [error, setError] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
+
+	async function submitJoin(event: FormEvent) {
+		event.preventDefault();
+		if (busy) return;
+		setBusy(true);
+		setError(null);
+		try {
+			await onJoin(joinServer, joinEmail, joinPassword);
+			setJoinPassword("");
+		} catch (cause) {
+			setError(errorMessage(cause, "Could not join that account."));
+		} finally {
+			setBusy(false);
+		}
+	}
 
 	async function submit(event: FormEvent) {
 		event.preventDefault();
@@ -755,6 +1000,18 @@ function Onboarding({
 					>
 						Open a backup
 					</button>
+					<button
+						type="button"
+						role="tab"
+						aria-selected={mode === "join"}
+						className={cx("segmented-item", mode === "join" && "active")}
+						onClick={() => {
+							setMode("join");
+							setError(null);
+						}}
+					>
+						Join account
+					</button>
 				</div>
 				{mode === "create" ? (
 					<form onSubmit={submit} className="form-stack">
@@ -795,13 +1052,65 @@ function Onboarding({
 							account recovery.
 						</p>
 					</form>
-				) : (
+				) : mode === "restore" ? (
 					<>
 						<p className="card-note">
 							Open an encrypted backup exported from Bearwarden (web, CLI, or this extension).
 						</p>
 						<RestoreBackup onRestore={onRestore} submitLabel="Unlock & open vault" />
 					</>
+				) : (
+					<form onSubmit={submitJoin} className="form-stack">
+						<p className="card-note">
+							Sign in to a Bearwarden server account. Chrome will ask for permission to contact
+							only that server. Items are decrypted locally.
+						</p>
+						<input
+							id="join-server"
+							type="url"
+							value={joinServer}
+							onChange={(event) => setJoinServer(event.target.value)}
+							placeholder="https://vault.example.com"
+							aria-label="Server URL"
+							autoComplete="url"
+							required
+							disabled={busy}
+						/>
+						<input
+							id="join-email"
+							type="email"
+							value={joinEmail}
+							onChange={(event) => setJoinEmail(event.target.value)}
+							placeholder="Email"
+							aria-label="Account email"
+							autoComplete="email"
+							required
+							disabled={busy}
+						/>
+						<SecretField
+							id="join-password"
+							label="Master password"
+							value={joinPassword}
+							onChange={setJoinPassword}
+							placeholder="Your account master password"
+							autoComplete="current-password"
+							required
+							disabled={busy}
+						/>
+						<InlineError>{error}</InlineError>
+						<button
+							type="submit"
+							className="btn btn-primary btn-block"
+							disabled={busy || !joinServer || !joinEmail || !joinPassword}
+						>
+							{busy ? <Spinner label="Joining account" /> : <Icon name="globe" size={17} />}
+							{busy ? "Joining…" : "Join & pull vault"}
+						</button>
+						<p className="hint center-hint">
+							<Icon name="lock" size={13} /> The master password is sent to the server only as a
+							PBKDF2 login hash, never as the encryption key.
+						</p>
+					</form>
 				)}
 			</div>
 			<p className="auth-foot">
@@ -1409,21 +1718,38 @@ function SettingsPanel({
 	meta,
 	storeJson,
 	autoLockMinutes,
+	sync,
 	onAutoLockChange,
 	onLock,
 	onRestore,
 	onDeleteVault,
 	onChangePassword,
+	onSyncRegister,
+	onSyncJoin,
+	onSyncPush,
+	onSyncPull,
+	onSyncDisconnect,
 	notify,
 }: {
 	meta: VaultMeta | null;
 	storeJson: string | null;
 	autoLockMinutes: number;
+	sync: SyncState | null;
 	onAutoLockChange: (minutes: number) => void;
 	onLock: () => void;
 	onRestore: (json: string, password: string, fileName: string) => Promise<void>;
 	onDeleteVault: () => Promise<void>;
 	onChangePassword: (oldPassword: string, newPassword: string) => Promise<void>;
+	onSyncRegister: (server: string, email: string, password: string) => Promise<string>;
+	onSyncJoin: (
+		server: string,
+		email: string,
+		password: string,
+		replaceLocal: boolean,
+	) => Promise<string>;
+	onSyncPush: (password: string) => Promise<{ created: number; updated: number }>;
+	onSyncPull: (password: string) => Promise<PullReport>;
+	onSyncDisconnect: () => Promise<void>;
 	notify: Notify;
 }) {
 	const [restoreOpen, setRestoreOpen] = useState(false);
@@ -1489,7 +1815,7 @@ function SettingsPanel({
 		<div className="panel-scroll settings-panel">
 			<div className="panel-heading">
 				<h2>Security</h2>
-				<p>This extension keeps an encrypted local vault. Nothing syncs to a server.</p>
+				<p>This extension keeps an encrypted local vault. Nothing syncs unless you connect a server below.</p>
 			</div>
 			<div className="card settings-card">
 				<div className="settings-row">
@@ -1538,6 +1864,20 @@ function SettingsPanel({
 					</button>
 				</div>
 			</div>
+
+			<div className="panel-heading">
+				<h2>Server sync</h2>
+				<p>Optional. Connect to Bearwarden Cloud or any self-hosted Vaultwarden server you trust. Only encrypted blobs are uploaded.</p>
+			</div>
+			<SyncCard
+				sync={sync}
+				onRegister={onSyncRegister}
+				onJoin={onSyncJoin}
+				onPush={onSyncPush}
+				onPull={onSyncPull}
+				onDisconnect={onSyncDisconnect}
+				notify={notify}
+			/>
 
 			<div className="panel-heading">
 				<h2>Backup</h2>
@@ -1727,8 +2067,9 @@ function SettingsPanel({
 					</strong>
 				</div>
 				<p className="hint">
-					<Icon name="shield-check" size={14} /> Offline MV3 extension on the shared Bearwarden Rust core
-					(WASM). Server sync and hosted accounts live in the Bearwarden web and CLI clients.
+					<Icon name="shield-check" size={14} /> MV3 extension on the shared Bearwarden Rust core
+					(WASM). Offline by default; optional server sync requests permission for one server
+					origin at a time.
 				</p>
 			</div>
 		</div>

@@ -1,0 +1,38 @@
+# Local development stack for the Bearwarden hosted control plane.
+# Copy to .env and set at least CONTROL_PLANE_ADMIN_TOKEN before exposing it.
+services:
+  control-plane:
+    build: ./services/control-plane
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp
+    environment:
+      HOST: 0.0.0.0
+      PORT: "8787"
+      DATABASE_PATH: /data/control-plane.sqlite
+      STORAGE_BACKEND: ${STORAGE_BACKEND:-local}
+      STORAGE_DIR: /data/storage
+      CONTROL_PLANE_ADMIN_TOKEN: ${CONTROL_PLANE_ADMIN_TOKEN:?set CONTROL_PLANE_ADMIN_TOKEN}
+      ALLOW_MOCK_BILLING: ${ALLOW_MOCK_BILLING:-false}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      STRIPE_PRICE_PRO_MONTHLY: ${STRIPE_PRICE_PRO_MONTHLY:-}
+      STRIPE_PRICE_PRO_YEARLY: ${STRIPE_PRICE_PRO_YEARLY:-}
+      STRIPE_PRICE_FAMILY_MONTHLY: ${STRIPE_PRICE_FAMILY_MONTHLY:-}
+      STRIPE_PRICE_FAMILY_YEARLY: ${STRIPE_PRICE_FAMILY_YEARLY:-}
+      STRIPE_PRICE_TEAM_MONTHLY: ${STRIPE_PRICE_TEAM_MONTHLY:-}
+      STRIPE_PRICE_TEAM_YEARLY: ${STRIPE_PRICE_TEAM_YEARLY:-}
+      TENANT_BASE_DOMAIN: ${TENANT_BASE_DOMAIN:-bearwarden.app}
+      APP_BASE_URL: ${APP_BASE_URL:-https://bearwarden.app}
+    volumes:
+      - control-plane-data:/data
+    ports:
+      - "127.0.0.1:8787:8787"
+
+volumes:
+  control-plane-data:

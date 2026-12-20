@@ -29,6 +29,7 @@ bash_files=(
 	deploy/install.sh
 	deploy/backup/backup.sh
 	deploy/backup/restore.sh
+	deploy/backup/restic-backup.sh
 	scripts/build-server.sh
 	scripts/compat-vaultwarden.sh
 	scripts/dev-check.sh
@@ -48,6 +49,7 @@ if command -v shellcheck >/dev/null 2>&1; then
 		deploy/install.sh \
 		deploy/backup/backup.sh \
 		deploy/backup/restore.sh \
+		deploy/backup/restic-backup.sh \
 		scripts/build-server.sh \
 		scripts/compat-vaultwarden.sh \
 		scripts/dev-check.sh \
@@ -99,6 +101,8 @@ if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; 
 	note "docker compose config"
 	BEARWARDEN_DOMAIN=vault.test.example ADMIN_TOKEN=test-token-not-secret \
 		docker compose -f deploy/compose/docker-compose.yml config -q
+	CONTROL_PLANE_ADMIN_TOKEN=test-token-not-secret \
+		docker compose -f deploy/docker-compose.control-plane.yml config -q
 else
 	note "docker compose config"
 	skip "docker compose not installed"

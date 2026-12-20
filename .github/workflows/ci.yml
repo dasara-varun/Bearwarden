@@ -101,6 +101,19 @@ jobs:
       - name: Extension checks
         run: node ./scripts/test-extension.mjs
 
+  control-plane:
+    name: hosted control plane
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Control-plane tests
+        working-directory: services/control-plane
+        run: npm test
+
   deploy:
     name: deployment assets
     runs-on: ubuntu-latest

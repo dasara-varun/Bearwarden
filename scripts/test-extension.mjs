@@ -65,7 +65,9 @@ for (const permission of ["storage", "unlimitedStorage", "activeTab", "scripting
 for (const forbidden of ["tabs", "<all_urls>", "clipboardRead", "webRequest", "cookies", "history"]) {
 	assert.ok(!manifest.permissions.includes(forbidden), `unexpected permission ${forbidden}`);
 }
-ok("permissions are least-privilege: activeTab + scripting, no host_permissions");
+assert.deepEqual(manifest.optional_host_permissions, ["https://*/*", "http://localhost/*", "http://127.0.0.1/*"]);
+assert.ok(!manifest.optional_host_permissions.includes("<all_urls>"));
+ok("permissions are least-privilege: activeTab + scripting, optional server origin permission only");
 
 const csp = manifest.content_security_policy.extension_pages;
 assert.match(csp, /script-src 'self' 'wasm-unsafe-eval'/);
@@ -213,10 +215,61 @@ try {
 	assert.equal(await storage.loadVault(), "ciphertext-only");
 	await storage.saveAutoLockMinutes(1);
 	assert.equal(await storage.loadAutoLockMinutes(), 1);
+	assert.equal(await storage.loadSyncState(), null);
+	await storage.saveSyncState({
+		server: "https://vault.example.com",
+		email: "alice@example.com",
+		items: { item1: "cipher1" },
+	});
+	assert.equal(chromeStore["bearwarden.sync"], JSON.stringify({
+		server: "https://vault.example.com",
+		email: "alice@example.com",
+		items: { item1: "cipher1" },
+	}));
+	const loadedSync = await storage.loadSyncState();
+	assert.equal(loadedSync.server, "https://vault.example.com");
+	assert.equal(loadedSync.items.item1, "cipher1");
 	await storage.deleteVault();
 	assert.equal(await storage.loadVault(), null);
 	assert.equal(chromeStore["bearwarden.vault"], undefined);
-	ok("storage wrapper persists only vault/preferences via chrome.storage.local with fallback");
+	assert.equal(await storage.loadSyncState(), null);
+	assert.equal(chromeStore["bearwarden.sync"], undefined);
+	ok("storage wrapper persists vault, sync link, and preferences via chrome.storage.local with fallback");
+
+	const permissions = await bundle("permissions.ts", join(tmp, "permissions.mjs"));
+	assert.equal(permissions.originPatternFor("https://vault.example.com:8443/path"), "https://vault.example.com/*");
+	assert.equal(permissions.originPatternFor("http://localhost:8080"), "http://localhost/*");
+	assert.equal(permissions.originPatternFor("http://127.0.0.1:8080"), "http://127.0.0.1/*");
+	assert.equal(permissions.originPatternFor("ftp://example.com"), null);
+	assert.equal(permissions.originPatternFor("not a url"), null);
+	const granted = new Set();
+	const requests = [];
+	globalThis.chrome = {
+		permissions: {
+			async contains({ origins }) {
+				return origins.every((origin) => granted.has(origin));
+			},
+			async request({ origins }) {
+				requests.push(...origins);
+				for (const origin of origins) granted.add(origin);
+				return true;
+			},
+			async remove({ origins }) {
+				for (const origin of origins) granted.delete(origin);
+			},
+		},
+	};
+	assert.equal(await permissions.hasServerPermission("https://vault.example.com"), false);
+	assert.equal(await permissions.ensureServerPermission("https://vault.example.com"), true);
+	assert.deepEqual(requests, ["https://vault.example.com/*"]);
+	assert.equal(await permissions.hasServerPermission("https://vault.example.com"), true);
+	// A different server still requires its own grant.
+	assert.equal(await permissions.hasServerPermission("https://other.example.com"), false);
+	assert.equal(await permissions.ensureServerPermission("https://vault.example.com"), true);
+	assert.equal(requests.length, 1);
+	await permissions.releaseServerPermission("https://vault.example.com");
+	assert.equal(await permissions.hasServerPermission("https://vault.example.com"), false);
+	ok("server permission helper requests and removes exactly one origin pattern");
 } finally {
 	rmSync(tmp, { recursive: true, force: true });
 }

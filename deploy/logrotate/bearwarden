@@ -1,0 +1,12 @@
+# Rotate Bearwarden control-plane logs when logging to files.
+# For containers, prefer Docker's json-file max-size/max-file or journald.
+/var/log/bearwarden/control-plane.log {
+	daily
+	rotate 14
+	compress
+	delaycompress
+	missingok
+	notifempty
+	copytruncate
+	create 0640 bearwarden bearwarden
+}

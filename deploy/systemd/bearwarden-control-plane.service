@@ -1,0 +1,46 @@
+; SPDX-License-Identifier: AGPL-3.0-only
+; Copyright (c) Bearwarden Contributors
+;
+; systemd unit for the Bearwarden control plane.
+; Install:
+;   useradd --system --home /var/lib/bearwarden-control-plane --shell /usr/sbin/nologin bearwarden
+;   install -m 0644 deploy/systemd/bearwarden-control-plane.service /etc/systemd/system/
+;   install -d -m 0700 -o bearwarden -g bearwarden /var/lib/bearwarden-control-plane
+;   install -m 0600 -o root -g root deploy/control-plane.env.example /etc/bearwarden/control-plane.env
+;   systemctl daemon-reload && systemctl enable --now bearwarden-control-plane
+
+[Unit]
+Description=Bearwarden hosted control plane
+Documentation=https://github.com/bearwarden/bearwarden/blob/main/docs/control-plane.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=bearwarden
+Group=bearwarden
+WorkingDirectory=/opt/bearwarden-control-plane
+Environment=NODE_ENV=production
+EnvironmentFile=/etc/bearwarden/control-plane.env
+ExecStart=/usr/bin/node src/server.mjs
+Restart=on-failure
+RestartSec=3
+StateDirectory=bearwarden-control-plane
+StateDirectoryMode=0700
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictRealtime=true
+LockPersonality=true
+ReadWritePaths=/var/lib/bearwarden-control-plane
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+[Install]
+WantedBy=multi-user.target
