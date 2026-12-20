@@ -1,0 +1,40 @@
+[package]
+name = "bearwarden-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+# cargo-fuzz targets are excluded from the root workspace and are built with
+# `cargo +nightly fuzz run <target>` from this directory. They require network
+# access for libfuzzer-sys + nightly libFuzzer; the deterministic test-suite
+# equivalents live in crates/*/tests/robustness.rs and run in normal CI.
+[workspace]
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+bearwarden-core = { path = "../crates/bearwarden-core" }
+bearwarden-vault = { path = "../crates/bearwarden-vault" }
+
+[[bin]]
+name = "parse_account"
+path = "fuzz_targets/parse_account.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "parse_store"
+path = "fuzz_targets/parse_store.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "import_bytes"
+path = "fuzz_targets/import_bytes.rs"
+test = false
+doc = false
+bench = false

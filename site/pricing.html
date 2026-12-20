@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>Pricing — Bearwarden</title>
+		<meta
+			name="description"
+			content="Planned Bearwarden Cloud pricing: Free, Pro, Family, Team, and Enterprise. Storage add-ons in 100 GB blocks. Security features are never paywalled."
+		/>
+		<link rel="icon" href="../branding/logo.svg" type="image/svg+xml" />
+		<link rel="stylesheet" href="./site.css" />
+	</head>
+	<body>
+		<header class="site">
+			<div class="wrap">
+				<a class="brand" href="./index.html">
+					<img src="../branding/logo.svg" alt="" />
+					Bearwarden
+				</a>
+				<nav class="site" aria-label="Site">
+					<a href="./index.html">Overview</a>
+					<a href="./pricing.html" aria-current="page">Pricing</a>
+					<a href="./status.html">Status</a>
+				</nav>
+			</div>
+		</header>
+
+		<main class="wrap">
+			<section class="hero">
+				<h1>Pricing that pays for hosting, not for safety.</h1>
+				<p class="lead">
+					Every plan uses the same audited-in-design, end-to-end encrypted vault
+					and clients. Paid tiers add storage, more people, longer history, and
+					support.
+				</p>
+				<div class="notice">
+					<strong>Not yet on sale.</strong> Bearwarden Cloud is pre-alpha and no
+					checkout is live. These prices match the plan catalog in the open-source
+					control plane (<code>services/control-plane/src/plans.mjs</code>) and are
+					shown for transparency, not as an offer. USD; taxes may apply.
+				</div>
+			</section>
+
+			<div class="plans">
+				<div class="plan">
+					<h3>Free</h3>
+					<div class="price">$0</div>
+					<ul>
+						<li>1 GB encrypted storage</li>
+						<li>1 person</li>
+						<li>30 days history</li>
+						<li>All security features and clients</li>
+						<li>Rate-limited API key</li>
+					</ul>
+				</div>
+				<div class="plan featured">
+					<h3>Pro</h3>
+					<div class="price">$4.99<small>/month</small></div>
+					<div class="muted">or $39/year</div>
+					<ul>
+						<li>10 GB encrypted storage</li>
+						<li>1 person</li>
+						<li>90 days history</li>
+						<li>Share with up to 5 people</li>
+						<li>Priority support</li>
+						<li>Storage add-ons available</li>
+					</ul>
+				</div>
+				<div class="plan">
+					<h3>Family</h3>
+					<div class="price">$7.99<small>/month</small></div>
+					<div class="muted">or $79/year</div>
+					<ul>
+						<li>30 GB shared storage</li>
+						<li>Up to 6 people</li>
+						<li>90 days history</li>
+						<li>Priority support</li>
+						<li>Storage add-ons available</li>
+					</ul>
+				</div>
+				<div class="plan">
+					<h3>Team</h3>
+					<div class="price">$8<small>/seat/month</small></div>
+					<div class="muted">or $80/seat/year</div>
+					<ul>
+						<li>25 GB per seat</li>
+						<li>Unlimited sharing inside the team</li>
+						<li>365 days history</li>
+						<li>Audit log &amp; SSO</li>
+						<li>Priority support</li>
+						<li>Storage add-ons available</li>
+					</ul>
+				</div>
+				<div class="plan">
+					<h3>Enterprise</h3>
+					<div class="price">Custom</div>
+					<ul>
+						<li>Custom storage, seats, retention</li>
+						<li>SAML/SCIM (planned)</li>
+						<li>Custom branding</li>
+						<li>Dedicated support and SLA</li>
+					</ul>
+				</div>
+			</div>
+
+			<h2>Storage add-ons</h2>
+			<p class="muted">
+				<strong>$3 per month per 100 GB block</strong> on Pro, Family, Team, and
+				Enterprise. Blocks stack up to the plan's limits; Free cannot buy add-ons.
+			</p>
+
+			<h2>Compare</h2>
+			<table>
+				<thead>
+					<tr>
+						<th>Feature</th>
+						<th>Free</th>
+						<th>Pro</th>
+						<th>Family</th>
+						<th>Team</th>
+						<th>Enterprise</th>
+					</tr>
+				</thead>
+				<tbody>
+					<tr>
+						<td>Storage</td>
+						<td>1 GB</td>
+						<td>10 GB</td>
+						<td>30 GB shared</td>
+						<td>25 GB/seat</td>
+						<td>Custom</td>
+					</tr>
+					<tr>
+						<td>People</td>
+						<td>1</td>
+						<td>1 (share with 5)</td>
+						<td>6</td>
+						<td>Per seat</td>
+						<td>Custom</td>
+					</tr>
+					<tr>
+						<td>Item history</td>
+						<td>30 days</td>
+						<td>90 days</td>
+						<td>90 days</td>
+						<td>365 days</td>
+						<td>Custom</td>
+					</tr>
+					<tr>
+						<td>Audit log</td>
+						<td>—</td>
+						<td>—</td>
+						<td>—</td>
+						<td>Yes</td>
+						<td>Yes</td>
+					</tr>
+					<tr>
+						<td>SSO</td>
+						<td>—</td>
+						<td>—</td>
+						<td>—</td>
+						<td>Yes</td>
+						<td>Yes</td>
+					</tr>
+					<tr>
+						<td>SAML/SCIM</td>
+						<td>—</td>
+						<td>—</td>
+						<td>—</td>
+						<td>—</td>
+						<td>Planned</td>
+					</tr>
+					<tr>
+						<td>Custom branding</td>
+						<td>—</td>
+						<td>—</td>
+						<td>—</td>
+						<td>—</td>
+						<td>Yes</td>
+					</tr>
+					<tr>
+						<td>E2E encryption, PQC, 2FA/TOTP, health, import/export</td>
+						<td colspan="5">Included on every plan, and when self-hosting</td>
+					</tr>
+				</tbody>
+			</table>
+
+			<h2>Self-hosting is free</h2>
+			<p class="muted">
+				Run the same server and clients on your own hardware with the one-command
+				installer. No license key, no seat count, no closed edition. See the
+				<code>deploy/</code> directory and <code>docs/operations.md</code>.
+			</p>
+			<p class="muted">
+				Planned SLAs and support response targets are in
+				<a href="../docs/sla.md">docs/sla.md</a> (planning targets, not commitments
+				yet).
+			</p>
+		</main>
+
+		<footer class="site">
+			<div class="wrap">
+				<span>Bearwarden Contributors · AGPL-3.0-only</span>
+				<span>Placeholder page — not yet deployed. No analytics, no cookies.</span>
+			</div>
+		</footer>
+	</body>
+</html>

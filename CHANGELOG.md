@@ -8,6 +8,38 @@ All notable changes to Bearwarden are documented here. The format follows
 
 ### Added
 
+- Password health in the web client (`web/src/health.ts`, `HealthPanel.tsx`):
+  local weak/short/common-pattern/reuse checks plus an opt-in Have I Been Pwned
+  k-anonymity breach check that sends only a 5-character SHA-1 prefix with
+  `Add-Padding: true`. CSP allows `https://api.pwnedpasswords.com`; offline tests
+  in `scripts/test-health.mjs` are wired into `dev-check.sh` and CI. CLI
+  `bearwarden health` prints the local checks offline. See `docs/health.md`.
+- CLI `bearwarden run --item NAME [--env VAR=field]... -- <command>` injects
+  `BEARWARDEN_ITEM/USERNAME/PASSWORD/URL/NOTES/TOTP` into a child process and
+  propagates its exit code. Composite GitHub Action wrapper in
+  `integrations/github-action/`.
+- Emergency access primitives (`EmergencyGrant`, core/CLI/WASM): owner seals a
+  grant to a contact's hybrid identity with a policy-bound waiting period;
+  contact claims with their own vault after the delay. CLI
+  `emergency create|claim`; WASM `createEmergencyGrant`/`claimEmergencyGrant`.
+  Waiting-period enforcement is offline/advisory; server enforcement and UI are
+  future work. See `docs/emergency-access.md`.
+- Desktop shell scaffold (`apps/desktop/`, Tauri 2) hosting the shared web UI
+  with strict CSP and minimal capabilities; mobile app scaffold
+  (`apps/mobile/`, React Native five-tab shell + UniFFI Rust façade) with
+  Android/iOS security references (`FLAG_SECURE`, keyboard warning, Keychain/
+  Keystore biometrics, cert pinning, local wipe). Neither has been compiled in
+  this environment. See `docs/desktop.md` and `docs/mobile.md`.
+- Hetzner Cloud Terraform starter (`deploy/terraform/`), OpenAPI 3.1 control
+  plane description (`docs/openapi/control-plane.yaml`), outbound webhook design
+  (`docs/webhooks.md`), brand assets/guide (`branding/`), and static site/
+  pricing/status placeholders (`site/`).
+- Assurance and launch preparation: audit scope, penetration-test checklist,
+  bug-bounty draft, advisory policy (`docs/security/`), beta program, store
+  listing drafts, translation plan, SLA plan, launch checklist
+  (`docs/launch-checklist.md`), deterministic malformed-input robustness tests
+  for core and vault, and cargo-fuzz target scaffolds (`fuzz/`).
+
 - Hosted control plane (`services/control-plane/`): tenant signup, plan
   catalog and entitlements (Free 1 GB, Pro $4.99 10 GB, Family $7.99 6 users,
   Team $8/seat 25 GB/seat, Enterprise), 100 GB storage add-ons, local/S3
@@ -74,6 +106,11 @@ All notable changes to Bearwarden are documented here. The format follows
 
 - Account key envelopes are validated before use and bound to the server profile
   id; classic/malformed keys and cross-account blobs fail closed.
+- Deterministic robustness tests feed random/truncated/mutated inputs to
+  account envelopes, identities, emergency grants, vault stores, TOTP URIs, and
+  every importer; invalid input must return an error, never panic.
+- `SECURITY.md` scope expanded to the vault crate, clients, control plane, and
+  hosted edge, linking the audit scope and advisory-policy drafts.
 
 ## [0.1.0-alpha.1] - 2026-12-13
 

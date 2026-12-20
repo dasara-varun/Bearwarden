@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>Status — Bearwarden</title>
+		<meta
+			name="description"
+			content="Planned Bearwarden Cloud status page scaffold. The hosted service is not live yet."
+		/>
+		<link rel="icon" href="../branding/logo.svg" type="image/svg+xml" />
+		<link rel="stylesheet" href="./site.css" />
+	</head>
+	<body>
+		<header class="site">
+			<div class="wrap">
+				<a class="brand" href="./index.html">
+					<img src="../branding/logo.svg" alt="" />
+					Bearwarden
+				</a>
+				<nav class="site" aria-label="Site">
+					<a href="./index.html">Overview</a>
+					<a href="./pricing.html">Pricing</a>
+					<a href="./status.html" aria-current="page">Status</a>
+				</nav>
+			</div>
+		</header>
+
+		<main class="wrap">
+			<section class="hero">
+				<h1>Service status</h1>
+				<p class="lead">
+					Bearwarden Cloud is not live yet. This is the static status page
+					scaffold from the repository; it is not monitored and does not report
+					real-time health.
+				</p>
+				<div class="notice">
+					<strong>No public service.</strong> Do not rely on this page for
+					availability information about any hosted Bearwarden service. Once a
+					public beta opens, the live status page URL will replace this placeholder
+					and post incident updates per <code>docs/sla.md</code>.
+				</div>
+			</section>
+
+			<h2>Planned components</h2>
+			<table>
+				<thead>
+					<tr>
+						<th>Component</th>
+						<th>What it covers</th>
+						<th>Status</th>
+					</tr>
+				</thead>
+				<tbody>
+					<tr>
+						<td>Web app &amp; edge</td>
+						<td>Caddy hybrid TLS, browser vault bundle</td>
+						<td><span class="pill pending">Not live</span></td>
+					</tr>
+					<tr>
+						<td>Identity &amp; auth</td>
+						<td><code>/identity/*</code> registration, login, tokens</td>
+						<td><span class="pill pending">Not live</span></td>
+					</tr>
+					<tr>
+						<td>Vault sync API</td>
+						<td>Opaque v2 cipher blobs, push and pull</td>
+						<td><span class="pill pending">Not live</span></td>
+					</tr>
+					<tr>
+						<td>Hosted control plane</td>
+						<td>Signup, plans, entitlements, usage, API keys</td>
+						<td><span class="pill pending">Not live</span></td>
+					</tr>
+					<tr>
+						<td>Billing checkout</td>
+						<td>Stripe Checkout and webhooks</td>
+						<td><span class="pill pending">Not live</span></td>
+					</tr>
+				</tbody>
+			</table>
+
+			<h2>What exists in the repository</h2>
+			<div class="grid">
+				<div class="card">
+					<h3>Health endpoints</h3>
+					<p class="muted">
+						The control plane exposes <code>/healthz</code>, <code>/readyz</code>,
+						and Prometheus <code>/metrics</code> (<code>docs/control-plane.md</code>).
+					</p>
+				</div>
+				<div class="card">
+					<h3>Ops runbooks</h3>
+					<p class="muted">
+						Backups and restore drills, log rotation, monitoring, incident
+						response, and maintenance live in <code>docs/operations.md</code>.
+					</p>
+				</div>
+				<div class="card">
+					<h3>Security advisories</h3>
+					<p class="muted">
+						Reporting and disclosure process is in
+						<code>SECURITY.md</code> and
+						<code>docs/security/advisory-policy.md</code>.
+					</p>
+				</div>
+			</div>
+		</main>
+
+		<footer class="site">
+			<div class="wrap">
+				<span>Bearwarden Contributors · AGPL-3.0-only</span>
+				<span>Placeholder page — not yet deployed. No analytics, no cookies.</span>
+			</div>
+		</footer>
+	</body>
+</html>

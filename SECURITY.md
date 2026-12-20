@@ -22,16 +22,24 @@ We aim to acknowledge within 3 business days and to provide a remediation plan w
 In scope:
 
 - `crates/bearwarden-core` cryptography and formats,
-- the CLI and any client applications,
-- the server fork and API,
-- self-host deployment artifacts.
+- `crates/bearwarden-vault` storage, importers, exporters, and share bundles,
+- the CLI, sync client/API, and client applications (`web/`, `extension/`,
+  and future desktop/mobile builds),
+- the hosted control plane (`services/control-plane/`) and its API,
+- the pinned Vaultwarden server integration/patch process and self-host
+  deployment artifacts (`deploy/`).
 
 Out of scope for now:
 
 - missing hardening that depends on the hosting provider,
 - issues in third-party dependencies that are already public and not exploitable in Bearwarden,
 - social engineering,
-- physical access to an unlocked device.
+- physical access to an unlocked device,
+- Tauri/mobile shells until they are compiled and device-tested (scaffolds
+  currently).
+
+The detailed audit scope, penetration-test checklist, and planned vulnerability
+disclosure process live in [`docs/security/`](docs/security/).
 
 ## Safe harbor
 
@@ -39,7 +47,9 @@ We will not pursue legal action against researchers who act in good faith, avoid
 
 ## Bug bounty
 
-A paid bounty program will launch before the public beta. The planned range is $100–$5,000 depending on severity, with a larger reward for critical cryptographic flaws. Details will be published here.
+A paid bounty program is planned for launch after an independent audit and
+public beta; see [`docs/security/bug-bounty.md`](docs/security/bug-bounty.md)
+for the draft scope and reward ranges. No bounty is funded or payable today.
 
 ## Release signing
 
