@@ -399,7 +399,7 @@ export function Settings(props: SettingsProps) {
 					</p>
 					<a
 						className="btn btn-quiet btn-small"
-						href="https://github.com/bearwarden/bearwarden"
+						href="https://github.com/dasara-varun/Bearwarden"
 						target="_blank"
 						rel="noreferrer noopener"
 					>

@@ -13,11 +13,16 @@ fi
 cd "$root"
 export PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
 
-version=$(cargo metadata --format-version 1 --no-deps 2>/dev/null | grep -o 'wasm-bindgen[^"]*' | head -1 || true)
 expected=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"$/\1/p' | head -1)
 if ! command -v wasm-bindgen >/dev/null; then
 	printf 'error: wasm-bindgen not found.\n' >&2
 	printf '  cargo install wasm-bindgen-cli --version %s --locked\n' "${expected:-0.2.130}" >&2
+	exit 1
+fi
+version=$(wasm-bindgen --version | awk '{print $2}')
+if [ -n "$expected" ] && [ "$version" != "$expected" ]; then
+	printf 'error: wasm-bindgen %s is installed, but Cargo.lock pins %s.\n' "$version" "$expected" >&2
+	printf '  cargo install wasm-bindgen-cli --version %s --locked --force\n' "$expected" >&2
 	exit 1
 fi
 

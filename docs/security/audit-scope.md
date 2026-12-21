@@ -4,6 +4,14 @@ This document prepares an independent review of Bearwarden. It is not an audit
 report, and no audit has been engaged or completed. Publishing or merging this
 file does not change Bearwarden's pre-alpha status.
 
+> **Zero-budget note:** Bearwarden is currently an unfunded hobby project. An
+> independent audit is **not funded and not claimed**. The project instead runs
+> free/self-assessment testing described in
+> [`zero-budget-testing.md`](zero-budget-testing.md) and logs results in
+> [`self-assessment.md`](self-assessment.md). This scope remains ready if an
+> auditor or volunteer reviewer is ever available; never describe the
+> zero-budget self-assessment as an independent audit.
+
 ## Goals of the review
 
 1. Verify the hybrid v2 envelopes, key derivation, AAD binding, key rotation,
@@ -96,6 +104,10 @@ file does not change Bearwarden's pre-alpha status.
 ## External gates
 
 The following cannot be completed from this repository alone and remain
-**pending**: independent cryptographic audit, penetration test, bug bounty
-payouts/marketplace, real cloud deployment, third-party code-signing
-certificates, app store review, and legal review of policies/DPA.
+**pending / not claimed**: independent cryptographic audit and third-party
+penetration test (unfunded; replaced by the documented self-assessment, not an
+equivalent), paid bug bounty (not offered; no-payout coordinated disclosure
+only), legal counsel review (not claimed), real cloud deployment, third-party
+store fees/code-signing certificates, and app store review. Free-tier services
+(Cloudflare DNS/TLS, GitHub CodeQL/Scorecard/Actions, open-source scanners,
+Sigstore keyless signing) are used where available.

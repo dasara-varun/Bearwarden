@@ -388,7 +388,7 @@ export default function App() {
 		await saveVault(nextJson);
 		setStoreJson(nextJson);
 		const previous = sessionRef.current;
-		setSessionState(next);
+		setSession(next);
 		previous?.free();
 		setRevision((current) => current + 1);
 	}

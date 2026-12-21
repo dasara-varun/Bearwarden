@@ -11,7 +11,7 @@
 
 [Unit]
 Description=Bearwarden hosted control plane
-Documentation=https://github.com/bearwarden/bearwarden/blob/main/docs/control-plane.md
+Documentation=https://github.com/dasara-varun/Bearwarden/blob/main/docs/control-plane.md
 After=network-online.target
 Wants=network-online.target
 

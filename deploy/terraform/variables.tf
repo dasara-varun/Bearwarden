@@ -41,7 +41,7 @@ variable "acme_email" {
 variable "bearwarden_repo_url" {
   description = "Git URL of a Bearwarden checkout to deploy (replace placeholder with your fork)"
   type        = string
-  default     = "https://github.com/bearwarden/bearwarden.git"
+  default     = "https://github.com/dasara-varun/Bearwarden.git"
 }
 
 variable "bearwarden_ref" {

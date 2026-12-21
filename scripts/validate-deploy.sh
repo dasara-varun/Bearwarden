@@ -35,6 +35,7 @@ bash_files=(
 	scripts/compat-vaultwarden.sh
 	scripts/dev-check.sh
 	scripts/savepoint.sh
+	scripts/security-scan.sh
 	scripts/setup-git.sh
 	scripts/validate-deploy.sh
 	scripts/test-backup.sh
@@ -56,6 +57,7 @@ if command -v shellcheck >/dev/null 2>&1; then
 		scripts/compat-vaultwarden.sh \
 		scripts/dev-check.sh \
 		scripts/savepoint.sh \
+		scripts/security-scan.sh \
 		scripts/setup-git.sh \
 		scripts/validate-deploy.sh \
 		scripts/test-backup.sh

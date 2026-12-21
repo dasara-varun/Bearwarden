@@ -64,6 +64,9 @@ export async function saveVault(json: string): Promise<void> {
 export async function deleteVault(): Promise<void> {
 	await removeValue(VAULT_KEY);
 	await removeValue(SYNC_KEY);
+	// Erasing the vault also resets the local auto-lock preference so the next
+	// onboarding starts from defaults.
+	await removeValue(SESSION_LIMIT_KEY);
 }
 
 /**

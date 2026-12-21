@@ -5,8 +5,11 @@ web client, and browser extension. Self-host stacks are in scope where they use
 the provided Compose/Helm/Caddy assets. Desktop/mobile shells are out of scope
 until compiled.
 
-> Status: checklist only. No third-party penetration test has been performed.
-> Use test accounts and non-production data.
+> Status: checklist only. No third-party penetration test has been performed or
+> funded. Use it as the internal self-test checklist alongside the free tools in
+> [`zero-budget-testing.md`](zero-budget-testing.md), and record results in
+> [`self-assessment.md`](self-assessment.md). Use test accounts and
+> non-production data only.
 
 ## Authentication and authorization
 

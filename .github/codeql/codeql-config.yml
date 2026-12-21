@@ -1,0 +1,7 @@
+name: Bearwarden CodeQL config
+
+paths-ignore:
+  - web/src/wasm/**
+  - "**/dist/**"
+  - "**/node_modules/**"
+  - target/**

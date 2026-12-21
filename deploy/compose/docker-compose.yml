@@ -71,10 +71,12 @@ services:
     restart: unless-stopped
     cap_drop:
       - ALL
-    cap_add:
-      - NET_BIND_SERVICE
     security_opt:
       - no-new-privileges:true
+    # The edge image runs as an unprivileged user; let it bind 80/443 inside
+    # this container's own network namespace without retaining capabilities.
+    sysctls:
+      - net.ipv4.ip_unprivileged_port_start=0
     read_only: true
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=32m

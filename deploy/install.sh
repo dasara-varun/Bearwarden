@@ -136,7 +136,7 @@ if [ -n "$script_dir" ] && [ -f "$script_dir/compose/docker-compose.yml" ] && [ 
 else
 	command -v curl >/dev/null 2>&1 || die "curl is required for a standalone install"
 	command -v tar >/dev/null 2>&1 || die "tar is required for a standalone install"
-	archive_url="${BEARWARDEN_ARCHIVE_URL:-https://github.com/bearwarden/bearwarden/archive/refs/heads/main.tar.gz}"
+	archive_url="${BEARWARDEN_ARCHIVE_URL:-https://github.com/dasara-varun/Bearwarden/archive/refs/heads/main.tar.gz}"
 	tmp=$(mktemp -d "${TMPDIR:-/tmp}/bearwarden-install.XXXXXX")
 	echo "==> downloading ${archive_url}"
 	curl -fsSL "$archive_url" -o "$tmp/repo.tar.gz" || die "could not download $archive_url"

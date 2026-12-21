@@ -43,4 +43,11 @@ RUN npm run typecheck && ./node_modules/.bin/vite build
 
 FROM caddy:2.10.2-alpine AS runtime
 
+# Run the edge as an unprivileged user. Compose keeps all capabilities dropped
+# and allows binding 80/443 through net.ipv4.ip_unprivileged_port_start=0.
+RUN addgroup -S -g 10001 caddy \
+    && adduser -S -D -H -u 10001 -h /config/caddy -G caddy caddy \
+    && chown -R caddy:caddy /config /data
+
 COPY --from=web /src/web/dist /srv/web
+USER 10001:10001

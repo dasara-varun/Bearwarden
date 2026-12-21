@@ -1,9 +1,20 @@
-# Bug bounty program (draft)
+# Bug bounty and disclosure policy (zero-budget status)
 
-> **Status: not launched.** No bounty has been funded, no platform/program
-> exists, and no payouts can be promised yet. `SECURITY.md` is the current
-> reporting policy (private disclosure, no payment). This document specifies
-> the intended program for launch after an independent audit and public beta.
+> **Status: no paid bounty program.** Bearwarden is an unfunded hobby project;
+> there is no bounty platform, prize pool, or payout promise. `SECURITY.md` and
+> `docs/security/advisory-policy.md` define the current no-payout coordinated
+> disclosure process. The scope and reward table below is kept only as an
+> optional blueprint if funding ever becomes available — it is **not** an offer
+> and must not be advertised as one.
+
+## Current no-payout process
+
+- Report privately per `SECURITY.md` (GitHub private vulnerability reporting or
+  the published contact).
+- Valid reports receive acknowledgement, triage, a fix/mitigation, and public
+  credit/hall of fame unless anonymity is requested.
+- Safe harbor applies to good-faith research within the scope below.
+- No monetary payment is offered or implied.
 
 ## Scope
 
@@ -36,7 +47,7 @@ Out of scope:
   destructive tests. Use test accounts and report suspected data exposure
   immediately without further access.
 
-## Reward ranges (planned)
+## Reward ranges (optional future blueprint — not offered)
 
 | Severity | Examples | Planned reward |
 |---|---|---|
@@ -77,10 +88,13 @@ pool.
   (pre-alpha status, advisory emergency-access delay offline, design-only
   features not yet implemented).
 
-## Program readiness checklist (pending)
+## Future paid-program readiness (not planned without funding)
 
-- [ ] Independent audit complete and critical/high fixed.
+- [ ] Independent audit complete and critical/high fixed (unfunded; not
+      required for the source-available pre-alpha/beta, and never implied).
 - [ ] Funded bounty pool and platform/program page live.
 - [ ] Published legal terms, tax handling, and safe-harbor language.
-- [ ] Security contact/mailbox and PGP key published.
 - [ ] Triage rota and internal SLA defined.
+
+For the zero-budget process that is actually used, see
+[`zero-budget-testing.md`](zero-budget-testing.md).

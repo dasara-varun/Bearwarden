@@ -145,10 +145,15 @@ fi
 	fi
 } >"$staging/manifest.txt"
 
+# Write the checksum manifest to the temp directory first so find never reads a
+# directory while the shell redirects output into it (SC2094).
 (
 	cd "$staging"
-	find . -type f ! -name MANIFEST.sha256 -print0 | sort -z | xargs -0 sha256sum >MANIFEST.sha256
+	find . -type f ! -name MANIFEST.sha256 -print0 \
+		| sort -z \
+		| xargs -0 sha256sum >"$tmp/MANIFEST.sha256"
 )
+mv "$tmp/MANIFEST.sha256" "$staging/MANIFEST.sha256"
 
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
 name="bearwarden-backup-$stamp.tar.gz"

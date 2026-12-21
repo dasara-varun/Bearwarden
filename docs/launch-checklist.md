@@ -37,55 +37,76 @@ done and verified.
 
 ## External / environment gates (blocking public launch)
 
-### Security and legal
+### Security and legal (zero-budget path)
 
-- [ ] Independent cryptographic/security audit engaged and passed; report
-      published with scope and commit.
-- [ ] Third-party penetration test completed; critical/high findings fixed and
-      retested (`docs/security/pen-test-checklist.md`).
+- [ ] Complete the self-assessment using free tools
+      (`docs/security/zero-budget-testing.md`): CodeQL, Scorecard, cargo
+      audit/deny, npm audit, gitleaks, fuzzing, Playwright extension E2E,
+      TLS/header scans, ZAP baseline, backup restore drill; log results and
+      fixes in `docs/security/self-assessment.md`.
+- [ ] Independent cryptographic/security audit and third-party penetration test:
+      **not funded and not claimed**. If budget ever exists, engage an auditor
+      and publish the report; until then keep the "not independently audited"
+      label everywhere (README, site, store listings, app about screens) and
+      never use "audited"/"certified".
 - [ ] Run cargo-fuzz targets (`fuzz/`) for ≥24 CPU-hours each and archive
       results; fix any crashes.
-- [ ] Legal counsel review and finalize Terms, Privacy Policy, DPA, refund/
-      cancellation policy, acceptable use, trademark/brand clearance; fill all
-      placeholders (legal entity, address, contact, jurisdiction, subprocessor
-      URL, effective date).
-- [ ] Bug bounty program funded and live if publicly advertised (currently a
-      draft plan, no payouts promised).
-- [ ] Real security mailbox/PGP key and vulnerability disclosure process live.
+- [ ] Legal docs: with no counsel budget, publish honest plain-language drafts
+      with real owner/contact/jurisdiction placeholders filled and a clear "not
+      legal advice, governed by local consumer law" note; have counsel review
+      only if/when free/affordable. Do not claim lawyer review.
+- [ ] No paid bug bounty is offered; publish the no-payout coordinated
+      disclosure policy (`SECURITY.md`, `docs/security/advisory-policy.md`) and
+      credit/hall of fame.
+- [ ] Real security contact live (GitHub private vulnerability reporting plus a
+      monitored email or forwarding address; PGP optional).
 
-### Hosted service and operations
+### Hosted service and operations (free-tier only unless budget appears)
 
-- [ ] Real cloud deployment: cell router/provisioning worker, wildcard DNS/TLS,
-      per-tenant cell databases, object storage, transactional email.
-- [ ] Stripe live-mode products/prices, webhook endpoint registered with live
-      signing secret, tax/receipt/refund configuration, test-mode and live-mode
-      end-to-end checkout tests.
+- [ ] Real deployment on free resources available to the owner (for example
+      Cloudflare free DNS/proxy/TLS + static Pages for site/web, and a free-tier
+      VM/tunnel only if the owner has one): cell router/provisioning worker,
+      wildcard DNS/TLS, per-tenant cell databases, object storage, transactional
+      email.
+- [ ] If no free server hosting is available, launch self-host + offline/web
+      clients + static site, keep the hosted control plane clearly "not open for
+      signup", and do not advertise a live paid cloud.
+- [ ] Stripe: test-mode end-to-end checkout/webhook tests only; live mode,
+      products/prices, tax/receipt/refund configuration only if/when actually
+      charging money. Never claim paid plans are live before then.
 - [ ] Backups running off-site with encryption and retention; restore drill
       executed on production-like data.
-- [ ] Monitoring/alerting/on-call configured; status page hosted and linked;
-      incident response contacts published.
-- [ ] Load/abuse testing; shared rate limiter/WAF at edge.
-- [ ] Support tooling and rota staffed; support email live.
-- [ ] Pricing page and signup funnel live with accurate limits; no fake
-      testimonials or audit badges.
+- [ ] Free monitoring/uptime checks configured; static status page hosted and
+      linked; incident response contact published.
+- [ ] Load/abuse testing; free-tier Cloudflare/WAF/rate limiting where
+      available plus application limits.
+- [ ] Support via GitHub issues/discussions and listed contact email (best
+      effort, no paid SLA).
+- [ ] Pricing page live with accurate limits and explicit "not on sale yet" or
+      real live status; no fake testimonials or audit badges.
 
-### Clients and distribution
+### Clients and distribution (free channels first)
 
 - [ ] Public GitHub repository published with all components, license notices,
       CI status, and real commit identity; repository URL placeholders replaced.
-- [ ] Tagged release artifacts with checksums, signed releases, SBOM.
-- [ ] Chrome Web Store listing submitted and approved (manifest permissions
-      justified; screenshots from real build).
-- [ ] Desktop (Tauri) app compiled for Windows/macOS/Linux, signed/notarized,
-      tested, and auto-update signing configured (currently scaffold).
-- [ ] Mobile app compiled with UniFFI bindings, device-tested for
-      FLAG_SECURE/keyboard warning/biometric/cert-pinning/wipe, store listings
-      submitted (currently scaffold).
-- [ ] Real-browser manual verification of extension autofill/sync permission
-      flow (Playwright/manual) done.
+- [ ] Tagged release artifacts with checksums, free Sigstore keyless signatures,
+      SBOM, and build provenance.
+- [ ] Extension distributed free via Firefox Add-ons / Edge Add-ons and GitHub
+      Releases; Chrome Web Store ($5 fee) only if the owner chooses to pay.
+- [ ] Desktop (Tauri) app compiled for available platforms and downloaded
+      unsigned-with-warning or self-signed unless the owner buys signing certs;
+      auto-update signing keys generated free (minisign/Sigstore where
+      possible). Currently scaffold.
+- [ ] Mobile app compiled with UniFFI bindings where toolchains exist;
+      device-test FLAG_SECURE/keyboard warning/biometric/cert-pinning/wipe.
+      Apple ($99/yr) / Google Play ($25) stores deferred unless the owner pays;
+      direct APK/TestFlight-free alternatives only where allowed. Currently
+      scaffold.
+- [ ] Real-browser automated verification of extension autofill/sync
+      permission flow (Playwright + Chromium) plus manual spot check done.
 - [ ] Live Vaultwarden integration rerun against the release server pin.
-- [ ] Real device accessibility review and Lighthouse budget confirmed on final
-      web build; translations (at least Tier 1) if claimed.
+- [ ] Real-device/automated accessibility review and Lighthouse budget
+      confirmed on final web build; translations only if actually provided.
 
 ### Documentation and communications
 
@@ -101,14 +122,15 @@ done and verified.
 
 | Area | Owner | Status |
 |---|---|---|
-| Core crypto + clients | — | Implemented; audit pending |
-| Control plane + self-host | — | Implemented/local tests pass; cloud provisioning pending |
-| Security audit + pen test | — | **Pending (external)** |
-| Legal | — | Drafts only; counsel **pending** |
-| Payments/Stripe live | — | Code ready; live config **pending** |
-| Desktop/mobile | — | Scaffolds only; toolchains **pending** |
-| Stores | — | Drafts only; **pending** |
+| Core crypto + clients | — | Implemented; independent audit not funded/not claimed |
+| Control plane + self-host | — | Implemented/local tests pass; free-tier deployment pending |
+| Security testing | — | Zero-budget self-assessment plan (`docs/security/zero-budget-testing.md`); run + log pending |
+| Independent audit + pen test | — | **Not funded / not claimed** (optional if funding appears) |
+| Legal | — | Plain-language drafts; lawyer review **not claimed** |
+| Payments/Stripe live | — | Code ready; test-mode only unless actually charging |
+| Desktop/mobile | — | Scaffolds only; toolchains pending |
+| Stores | — | Free channels first; paid stores optional/deferred |
 
-Until the external gates above are complete, Bearwarden remains **pre-alpha**:
-do not store irreplaceable secrets in it and do not represent it as audited or
-production-ready.
+Until the zero-budget gates above are complete and verified, Bearwarden remains
+**pre-alpha (not independently audited)**: do not store irreplaceable secrets in
+it and do not represent it as audited or production-ready.

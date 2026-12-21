@@ -47,9 +47,14 @@ We will not pursue legal action against researchers who act in good faith, avoid
 
 ## Bug bounty
 
-A paid bounty program is planned for launch after an independent audit and
-public beta; see [`docs/security/bug-bounty.md`](docs/security/bug-bounty.md)
-for the draft scope and reward ranges. No bounty is funded or payable today.
+There is **no paid bug bounty** at this time: Bearwarden is an unfunded hobby
+project. Valid reports are handled under coordinated disclosure and credited
+unless anonymity is requested. The ranges/rules in
+[`docs/security/bug-bounty.md`](docs/security/bug-bounty.md) are retained only
+as an optional reference if funding ever exists; they are not an offer or
+promise of payment. See
+[`docs/security/zero-budget-testing.md`](docs/security/zero-budget-testing.md)
+for how testing is done with free tools instead of a paid audit/program.
 
 ## Release signing
 

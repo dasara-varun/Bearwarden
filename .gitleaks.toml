@@ -1,0 +1,12 @@
+# Gitleaks configuration — allowlist only explicit documentation placeholders
+# and test-fixture strings that are not credentials.
+title = "Bearwarden gitleaks config"
+
+[allowlist]
+description = "Known non-secret placeholders and test fixtures"
+regexes = [
+  '''hunter2-very-long''',
+  '''tax/receipt/refund''',
+  '''change-me-generate-a-long-random-token''',
+  '''bw_live_<48hex>''',
+]

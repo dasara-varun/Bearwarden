@@ -38,6 +38,21 @@ if command -v node >/dev/null 2>&1 && command -v wasm-bindgen >/dev/null 2>&1; t
 		printf '==> extension typecheck, build, and checks\n'
 		(cd extension && npm run build >/dev/null)
 		node ./scripts/test-extension.mjs >/dev/null
+		playwright_root=""
+		if [ -d extension/node_modules/playwright ]; then
+			playwright_root=1
+		elif command -v npm >/dev/null 2>&1; then
+			global_npm_root=$(npm root -g 2>/dev/null || true)
+			if [ -n "$global_npm_root" ] && [ -d "$global_npm_root/playwright" ]; then
+				playwright_root=1
+			fi
+		fi
+		if [ -n "${PLAYWRIGHT_MODULE:-}" ] || [ -n "$playwright_root" ]; then
+			printf '==> extension browser E2E\n'
+			node ./scripts/test-extension-e2e.mjs >/dev/null
+		else
+			printf '    extension browser E2E skipped (install Playwright Chromium with npx playwright install chromium)\n'
+		fi
 	else
 		printf '    extension build skipped (run npm install in extension/ first)\n'
 	fi
