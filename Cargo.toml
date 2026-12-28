@@ -37,7 +37,7 @@ ml-kem = { version = "0.3", features = ["getrandom", "zeroize"] }
 ml-dsa = { version = "0.1", features = ["zeroize"] }
 getrandom = "0.3"
 clap = { version = "4", features = ["derive", "env"] }
-rpassword = "7"
+rpassword = "8"
 anyhow = "1"
 
 [profile.release]
