@@ -35,7 +35,7 @@ x25519-dalek = { version = "3", features = ["static_secrets", "zeroize"] }
 ed25519-dalek = { version = "3", features = ["rand_core", "zeroize"] }
 ml-kem = { version = "0.3", features = ["getrandom", "zeroize"] }
 ml-dsa = { version = "0.1", features = ["zeroize"] }
-getrandom = "0.3"
+getrandom = "0.4"
 clap = { version = "4", features = ["derive", "env"] }
 rpassword = "7"
 anyhow = "1"

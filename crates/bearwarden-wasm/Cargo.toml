@@ -16,7 +16,7 @@ bearwarden-vault.workspace = true
 bearwarden-api = { workspace = true, default-features = false }
 wasm-bindgen = "0.2"
 serde_json = "1"
-getrandom = { version = "0.3", features = ["wasm_js"] }
+getrandom = { version = "0.4", features = ["wasm_js"] }
 # aes-gcm pulls getrandom 0.4; enable its wasm backend too.
 getrandom_v4 = { package = "getrandom", version = "0.4", features = ["wasm_js"] }
 console_error_panic_hook = "0.1"
